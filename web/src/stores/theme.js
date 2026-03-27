@@ -12,6 +12,15 @@ export const useThemeStore = defineStore('theme', () => {
       fontFamily:
         "'HarmonyOS Sans SC', Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;",
       colorPrimary: '#198cb2',
+      colorBgBase: '#0d2741',
+      colorBgContainer: '#143859',
+      colorBgElevated: '#1a4269',
+      colorTextBase: '#ffffff',
+      colorText: '#f8fbff',
+      colorTextSecondary: 'rgba(255, 255, 255, 0.78)',
+      colorTextTertiary: 'rgba(255, 255, 255, 0.58)',
+      colorBorder: '#5d88bc',
+      colorSplit: '#35689a',
       borderRadius: 8,
       wireframe: false
     }

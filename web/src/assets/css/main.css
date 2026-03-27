@@ -33,6 +33,12 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+#app {
+  min-height: 100vh;
+  color: inherit;
+  background: inherit;
+}
+
 /* layout */
 
 .layout-container {
