@@ -298,7 +298,7 @@ const parsedData = computed(() => {
   &.sent {
     max-width: 95%;
     color: var(--gray-1000);
-    background-color: var(--main-50);
+    background-color: var(--gray-25);
     align-self: flex-end;
     border-radius: 0.5rem;
     padding: 0.5rem 1rem;
@@ -557,11 +557,15 @@ const parsedData = computed(() => {
 <style lang="less" scoped>
 :deep(.message-md) {
   margin: 8px 0;
+  border-radius: 14px;
+  overflow: hidden;
 }
 
 :deep(.message-md .md-editor-preview-wrapper) {
   max-width: 100%;
   padding: 0;
+  background-color: var(--main-1000);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   font-family:
     -apple-system, BlinkMacSystemFont, 'Noto Sans SC', 'PingFang SC', 'Noto Sans SC',
     'Microsoft YaHei', 'Hiragino Sans GB', 'Source Han Sans CN', 'Courier New', monospace;
@@ -569,6 +573,24 @@ const parsedData = computed(() => {
   #preview-only-preview {
     font-size: 1rem;
     line-height: 1.75;
+    color: var(--gray-1000);
+    background-color: var(--main-1000);
+    padding: 14px 16px;
+  }
+
+  #preview-only-preview,
+  #preview-only-preview p,
+  #preview-only-preview li,
+  #preview-only-preview blockquote,
+  #preview-only-preview h1,
+  #preview-only-preview h2,
+  #preview-only-preview h3,
+  #preview-only-preview h4,
+  #preview-only-preview h5,
+  #preview-only-preview h6,
+  #preview-only-preview strong,
+  #preview-only-preview td,
+  #preview-only-preview th {
     color: var(--gray-1000);
   }
 
@@ -609,11 +631,11 @@ const parsedData = computed(() => {
 
   cite {
     font-size: 12px;
-    color: var(--gray-800);
+    color: var(--gray-1000);
     font-style: normal;
-    background-color: var(--gray-200);
+    background-color: rgba(255, 255, 255, 0.12);
     border-radius: 4px;
-    outline: 2px solid var(--gray-200);
+    outline: 2px solid rgba(255, 255, 255, 0.12);
     padding: 0rem 0.25rem;
     margin-left: 4px;
     cursor: pointer;
@@ -656,19 +678,20 @@ const parsedData = computed(() => {
   }
 
   a {
-    color: var(--main-700);
+    color: var(--main-100);
   }
 
   .md-editor-code {
-    border: var(--gray-50);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 8px;
+    overflow: hidden;
 
     .md-editor-code-head {
-      background-color: var(--gray-50);
+      background-color: rgba(255, 255, 255, 0.08);
       z-index: 1;
 
       .md-editor-collapse-tips {
-        color: var(--gray-400);
+        color: var(--gray-600);
       }
     }
   }
@@ -682,7 +705,8 @@ const parsedData = computed(() => {
     letter-spacing: 0.025em;
     tab-size: 4;
     -moz-tab-size: 4;
-    background-color: var(--gray-25);
+    color: var(--gray-1000);
+    background-color: rgba(255, 255, 255, 0.08);
   }
 
   p:last-child {
@@ -695,7 +719,7 @@ const parsedData = computed(() => {
     margin: 2em 0;
     font-size: 15px;
     display: table;
-    outline: 1px solid var(--gray-100);
+    outline: 1px solid rgba(255, 255, 255, 0.12);
     outline-offset: 14px;
     border-radius: 12px;
 
@@ -706,11 +730,11 @@ const parsedData = computed(() => {
     thead th,
     tbody th {
       border: none;
-      border-bottom: 1px solid var(--gray-200);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.16);
     }
 
     tbody tr:last-child td {
-      border-bottom: 1px solid var(--gray-200);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.16);
       border: none;
       padding-bottom: 0;
     }
@@ -724,17 +748,17 @@ const parsedData = computed(() => {
   }
 
   td {
-    border-bottom: 1px solid var(--gray-100);
-    color: var(--gray-800);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    color: var(--gray-1000);
   }
 
   th {
     font-weight: 600;
-    color: var(--gray-800);
+    color: var(--gray-1000);
   }
 
   tr {
-    background-color: var(--gray-0);
+    background-color: transparent;
   }
 
   // tbody tr:last-child td {

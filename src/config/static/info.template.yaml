@@ -10,8 +10,8 @@ organization:
 
 # 项目信息
 branding:
-  name: "zg-agent"
-  title: "zg-agent: 更智能的知识库智能体平台"     # 系统标题
+  name: "灵鹊瞰舆"
+  title: "灵鹊瞰舆: 遥感智能体平台"     # 系统标题
   subtitle: "大模型驱动的知识库智能体平台"          # 副标题
 
 

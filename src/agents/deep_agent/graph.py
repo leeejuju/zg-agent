@@ -10,7 +10,11 @@ from langchain.agents.middleware import (
 )
 
 from src.agents.common import BaseAgent, load_chat_model
-from src.agents.common.middlewares import RuntimeConfigMiddleware, SummaryOffloadMiddleware, save_attachments_to_fs
+from src.agents.common.middlewares import (
+    RuntimeConfigMiddleware,
+    SummaryOffloadMiddleware,
+    save_attachments_to_fs,
+)
 from src.agents.common.tools import get_tavily_search
 from src.services.mcp_service import get_tools_from_all_servers
 from src.utils import logger
@@ -27,7 +31,9 @@ def _get_research_sub_agent(search_tools: list) -> dict:
     """Get research sub-agent config with search tools."""
     return {
         "name": "research-agent",
-        "description": ("利用搜索工具，用于研究更深入的问题。将调研结果写入到主题研究文件中。"),
+        "description": (
+            "利用搜索工具，用于研究更深入的问题。将调研结果写入到主题研究文件中。"
+        ),
         "system_prompt": (
             "你是一位专注的研究员。你的工作是根据用户的问题进行研究。"
             "进行彻底的研究，然后用详细的答案回复用户的问题，只有你的最终答案会被传递给用户。"
@@ -61,8 +67,8 @@ critique_sub_agent = {
 
 
 class DeepAgent(BaseAgent):
-    name = "深度分析智能体"
-    description = "具备规划、深度分析和子智能体协作能力的智能体，可以处理复杂的多步骤任务"
+    name = "遥感深度分析智能体"
+    description = "具备规划、深度分析和子智能体，并处理遥感领域的任务协作能力的智能体"
     context_schema = DeepContext
     capabilities = [
         "file_upload",
@@ -88,7 +94,9 @@ class DeepAgent(BaseAgent):
         #     "Please configure TAVILY_API_KEY environment variable to enable web search."
         # )
         if not tools:
-            logger.warning("No search tools configured, DeepAgent will work without web search")
+            logger.warning(
+                "No search tools configured, DeepAgent will work without web search"
+            )
             tools = []
         return tools
 

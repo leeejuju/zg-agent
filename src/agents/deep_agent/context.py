@@ -95,9 +95,14 @@ class DeepContext(BaseContext):
     """
 
     # 深度分析专用的系统提示词
-    system_prompt: Annotated[str, {"__template_metadata__": {"kind": "prompt"}}] = field(
-        default=DEEP_PROMPT,
-        metadata={"name": "系统提示词", "description": "Deep智能体的角色和行为指导"},
+    system_prompt: Annotated[str, {"__template_metadata__": {"kind": "prompt"}}] = (
+        field(
+            default=DEEP_PROMPT,
+            metadata={
+                "name": "系统提示词",
+                "description": "遥感深度分析智能体的角色和行为指导",
+            },
+        )
     )
 
     subagents_model: Annotated[str, {"__template_metadata__": {"kind": "llm"}}] = field(

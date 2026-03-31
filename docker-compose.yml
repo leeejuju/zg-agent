@@ -13,6 +13,7 @@ services:
       - ./test:/app/test
       - ./scripts:/app/scripts
       - ./.env:/app/.env
+      - ${PADDLERS_SHARED_DIR:-./docker/volumes/paddlers-shared}:/shared/paddlers
       - ${MODEL_DIR:-./models}:/models  # 使用默认值处理未定义的环境变量
     ports:
       - "5050:5050"
@@ -37,6 +38,7 @@ services:
       - PADDLEX_URI=${PADDLEX_URI:-http://paddlex:8080}
       - MINIO_URI=${MINIO_URI:-http://milvus-minio:9000}
       - MODEL_DIR_IN_DOCKER=/models
+      - PADDLERS_STATIC_DIR=/shared/paddlers
       - RUNNING_IN_DOCKER=true
       - NO_PROXY=localhost,127.0.0.1,milvus,graph,milvus-minio,milvus-etcd-dev,etcd,minio,mineru,paddlex,api.siliconflow.cn
       - no_proxy=localhost,127.0.0.1,milvus,graph,milvus-minio,milvus-etcd-dev,etcd,minio,mineru,paddlex,api.siliconflow.cn
@@ -68,6 +70,7 @@ services:
       - ./web/src:/app/src
       - ./web/public:/app/public
       - ./web/index.html:/app/index.html
+      - ./web/.env:/app/.env
       - ./web/vite.config.js:/app/vite.config.js
     ports:
       - "5173:5173"
@@ -78,6 +81,9 @@ services:
     environment:
       - NODE_ENV=development
       - VITE_API_URL=http://api:5050
+      - VITE_ENABLE_AMAP=${VITE_ENABLE_AMAP:-false}
+      - VITE_AMAP_KEY=${VITE_AMAP_KEY:-}
+      - VITE_AMAP_SECURITY_JS_CODE=${VITE_AMAP_SECURITY_JS_CODE:-}
     command: pnpm run server
     restart: unless-stopped
 

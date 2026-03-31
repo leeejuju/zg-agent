@@ -1,11 +1,36 @@
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { viteStaticCopy } from 'vite-plugin-static-copy'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   return {
-    plugins: [vue()],
+    plugins: [
+      vue(),
+      viteStaticCopy({
+        targets: [
+          {
+            src: 'node_modules/cesium/Build/Cesium/Assets/**/*',
+            dest: 'cesium',
+            rename: { stripBase: 4 }
+          },
+          {
+            src: 'node_modules/cesium/Build/Cesium/Workers/**/*',
+            dest: 'cesium',
+            rename: { stripBase: 4 }
+          },
+          {
+            src: 'node_modules/cesium/Build/Cesium/ThirdParty/**/*',
+            dest: 'cesium',
+            rename: { stripBase: 4 }
+          }
+        ]
+      })
+    ],
+    define: {
+      CESIUM_BASE_URL: JSON.stringify('/cesium')
+    },
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url))

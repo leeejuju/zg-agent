@@ -360,7 +360,7 @@ onUnmounted(() => {
 .dashboard-container {
   // padding: 0 24px 24px 24px;
   background-color: var(--gray-25);
-  min-height: calc(100vh - 64px);
+  min-height: 100%;
   overflow-x: hidden;
 }
 

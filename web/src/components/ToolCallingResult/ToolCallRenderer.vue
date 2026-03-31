@@ -104,6 +104,13 @@ const parseData = (content) => {
   return content
 }
 
+const hasImageUrlField = (data) => {
+  if (!data || typeof data !== 'object') return false
+
+  const imageUrlFields = ['res_image_url', 'label_map_preview_url', 'image_url', 'url']
+  return imageUrlFields.some((key) => typeof data[key] === 'string' && data[key].startsWith('http'))
+}
+
 // 识别逻辑
 const isWebSearchResult = computed(() => {
   const name = toolName.value.toLowerCase()
@@ -152,10 +159,11 @@ const isCalculatorResult = computed(() => {
 })
 
 const isImageResult = computed(() => {
-  const name = toolName.value.toLowerCase()
-  if (!name.includes('chart')) return false
   const data = parseData(props.toolCall.tool_call_result?.content)
-  return data && typeof data === 'string' && data.startsWith('http')
+  if (typeof data === 'string' && data.startsWith('http')) {
+    return true
+  }
+  return hasImageUrlField(data)
 })
 
 const isWriteFileResult = computed(() => {

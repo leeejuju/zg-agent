@@ -1,11 +1,14 @@
 import asyncio
+import os
 import time
 from collections import defaultdict, deque
+from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from server.routers import router
@@ -27,6 +30,10 @@ _attempt_lock = asyncio.Lock()
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(router, prefix="/api")
+
+PADDLERS_STATIC_DIR = Path(os.getenv("PADDLERS_STATIC_DIR", "/shared/paddlers")).resolve()
+PADDLERS_STATIC_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/static/paddlers", StaticFiles(directory=str(PADDLERS_STATIC_DIR)), name="paddlers-static")
 
 # CORS 设置
 app.add_middleware(

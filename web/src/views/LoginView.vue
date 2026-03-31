@@ -48,79 +48,50 @@
               <!-- 初始化管理员表单 -->
               <div v-if="isFirstRun" class="login-form login-form--init">
                 <a-form :model="adminForm" @finish="handleInitialize" layout="vertical">
-                  <a-form-item
-                    label="用户ID"
-                    name="user_id"
-                    :rules="[
-                      { required: true, message: '请输入用户ID' },
-                      {
-                        pattern: /^[a-zA-Z0-9_]+$/,
-                        message: '用户ID只能包含字母、数字和下划线'
-                      },
-                      {
-                        min: 3,
-                        max: 20,
-                        message: '用户ID长度必须在3-20个字符之间'
-                      }
-                    ]"
-                  >
-                    <a-input
-                      v-model:value="adminForm.user_id"
-                      placeholder="请输入用户ID（3-20个字符）"
-                      :maxlength="20"
-                    />
+                  <a-form-item label="用户ID" name="user_id" :rules="[
+                    { required: true, message: '请输入用户ID' },
+                    {
+                      pattern: /^[a-zA-Z0-9_]+$/,
+                      message: '用户ID只能包含字母、数字和下划线'
+                    },
+                    {
+                      min: 3,
+                      max: 20,
+                      message: '用户ID长度必须在3-20个字符之间'
+                    }
+                  ]">
+                    <a-input v-model:value="adminForm.user_id" placeholder="请输入用户ID（3-20个字符）" :maxlength="20" />
                   </a-form-item>
 
-                  <a-form-item
-                    label="手机号（可选）"
-                    name="phone_number"
-                    :rules="[
-                      {
-                        validator: async (rule, value) => {
-                          if (!value || value.trim() === '') {
-                            return // 空值允许
-                          }
-                          const phoneRegex = /^1[3-9]\d{9}$/
-                          if (!phoneRegex.test(value)) {
-                            throw new Error('请输入正确的手机号格式')
-                          }
+                  <a-form-item label="手机号（可选）" name="phone_number" :rules="[
+                    {
+                      validator: async (rule, value) => {
+                        if (!value || value.trim() === '') {
+                          return // 空值允许
+                        }
+                        const phoneRegex = /^1[3-9]\d{9}$/
+                        if (!phoneRegex.test(value)) {
+                          throw new Error('请输入正确的手机号格式')
                         }
                       }
-                    ]"
-                  >
-                    <a-input
-                      v-model:value="adminForm.phone_number"
-                      placeholder="可用于登录，可不填写"
-                      :max-length="11"
-                    />
+                    }
+                  ]">
+                    <a-input v-model:value="adminForm.phone_number" placeholder="可用于登录，可不填写" :max-length="11" />
                   </a-form-item>
 
-                  <a-form-item
-                    label="密码"
-                    name="password"
-                    :rules="[{ required: true, message: '请输入密码' }]"
-                  >
+                  <a-form-item label="密码" name="password" :rules="[{ required: true, message: '请输入密码' }]">
                     <a-input-password v-model:value="adminForm.password" prefix-icon="lock" />
                   </a-form-item>
 
-                  <a-form-item
-                    label="确认密码"
-                    name="confirmPassword"
-                    :rules="[
-                      { required: true, message: '请确认密码' },
-                      { validator: validateConfirmPassword }
-                    ]"
-                  >
-                    <a-input-password
-                      v-model:value="adminForm.confirmPassword"
-                      prefix-icon="lock"
-                    />
+                  <a-form-item label="确认密码" name="confirmPassword" :rules="[
+                    { required: true, message: '请确认密码' },
+                    { validator: validateConfirmPassword }
+                  ]">
+                    <a-input-password v-model:value="adminForm.confirmPassword" prefix-icon="lock" />
                   </a-form-item>
 
                   <a-form-item>
-                    <a-button type="primary" html-type="submit" :loading="loading" block
-                      >创建管理员账户</a-button
-                    >
+                    <a-button type="primary" html-type="submit" :loading="loading" block>创建管理员账户</a-button>
                   </a-form-item>
                 </a-form>
               </div>
@@ -128,11 +99,7 @@
               <!-- 登录表单 -->
               <div v-else class="login-form">
                 <a-form :model="loginForm" @finish="handleLogin" layout="vertical">
-                  <a-form-item
-                    label="登录账号"
-                    name="loginId"
-                    :rules="[{ required: true, message: '请输入用户ID或手机号' }]"
-                  >
+                  <a-form-item label="登录账号" name="loginId" :rules="[{ required: true, message: '请输入用户ID或手机号' }]">
                     <a-input v-model:value="loginForm.loginId" placeholder="用户ID或手机号">
                       <template #prefix>
                         <user-outlined />
@@ -140,11 +107,7 @@
                     </a-input>
                   </a-form-item>
 
-                  <a-form-item
-                    label="密码"
-                    name="password"
-                    :rules="[{ required: true, message: '请输入密码' }]"
-                  >
+                  <a-form-item label="密码" name="password" :rules="[{ required: true, message: '请输入密码' }]">
                     <a-input-password v-model:value="loginForm.password">
                       <template #prefix>
                         <lock-outlined />
@@ -154,22 +117,14 @@
 
                   <a-form-item>
                     <div class="login-options">
-                      <a-checkbox v-model:checked="rememberMe" @click="showDevMessage"
-                        >记住我</a-checkbox
-                      >
+                      <a-checkbox v-model:checked="rememberMe" @click="showDevMessage">记住我</a-checkbox>
                       <a class="forgot-password" @click="showDevMessage">忘记密码?</a>
                     </div>
                   </a-form-item>
 
                   <a-form-item>
-                    <a-button
-                      type="primary"
-                      html-type="submit"
-                      :loading="loading"
-                      :disabled="isLocked"
-                      block
-                      size="large"
-                    >
+                    <a-button type="primary" html-type="submit" :loading="loading" :disabled="isLocked" block
+                      size="large">
                       <span v-if="isLocked">账户已锁定 {{ formatTime(lockRemainingTime) }}</span>
                       <span v-else>登录</span>
                     </a-button>
@@ -243,7 +198,7 @@ const brandOrgName = computed(() => {
 })
 const brandName = computed(() => {
   const orgName = brandOrgName.value
-
+  const brandNameRaw = infoStore.branding?.name?.trim() || '灵鹊瞰舆'
   if (orgName && brandNameRaw && orgName !== brandNameRaw) {
     return brandNameRaw
   }
@@ -556,7 +511,8 @@ onUnmounted(() => {
   z-index: 10;
 
   .navbar-content {
-    max-width: 1500px; /* Constraint the width */
+    max-width: 1500px;
+    /* Constraint the width */
     margin: 0 auto;
     padding: 0 40px;
     display: flex;
@@ -596,6 +552,7 @@ onUnmounted(() => {
 .back-home-btn {
   color: var(--gray-600);
   font-size: 14px;
+
   &:hover {
     color: var(--main-color);
     background-color: transparent;
@@ -609,7 +566,8 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   padding: 20px;
-  padding-top: 80px; /* Add space for navbar */
+  padding-top: 80px;
+  /* Add space for navbar */
 }
 
 .login-card {
@@ -640,6 +598,7 @@ onUnmounted(() => {
 
 .form-header {
   text-align: left;
+
   .welcome-text {
     font-size: 14px;
     font-weight: 600;
@@ -648,6 +607,7 @@ onUnmounted(() => {
     text-transform: uppercase;
     letter-spacing: 1px;
   }
+
   .init-title {
     font-size: 18px;
     font-weight: 600;
@@ -662,6 +622,7 @@ onUnmounted(() => {
     padding: 10px 12px;
     border-radius: 8px;
   }
+
   :deep(.ant-btn) {
     height: 44px;
     font-size: 16px;
@@ -671,10 +632,12 @@ onUnmounted(() => {
 
 .third-party-login {
   margin-top: 16px;
+
   .divider {
     position: relative;
     text-align: center;
     margin: 24px 0 16px;
+
     &::before,
     &::after {
       content: '';
@@ -684,12 +647,15 @@ onUnmounted(() => {
       height: 1px;
       background-color: var(--gray-200);
     }
+
     &::before {
       left: 0;
     }
+
     &::after {
       right: 0;
     }
+
     span {
       display: inline-block;
       padding: 0 8px;
@@ -703,6 +669,7 @@ onUnmounted(() => {
     display: flex;
     justify-content: center;
     gap: 20px;
+
     .login-icon {
       width: 36px;
       height: 36px;
@@ -713,6 +680,7 @@ onUnmounted(() => {
       align-items: center;
       justify-content: center;
       transition: all 0.2s ease;
+
       &:hover {
         color: var(--main-color);
         border-color: var(--main-color);
@@ -732,6 +700,7 @@ onUnmounted(() => {
 
 .forgot-password {
   color: var(--main-color);
+
   &:hover {
     text-decoration: underline;
   }

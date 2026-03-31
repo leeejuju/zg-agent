@@ -554,7 +554,7 @@ const handleMouseUp = () => {
 /* Unified Layout Styles */
 .unified-layout {
   display: flex;
-  height: 100vh;
+  height: 100%;
   background-color: var(--gray-0);
   gap: 0;
 

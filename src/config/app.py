@@ -40,18 +40,20 @@ class Config(BaseModel):
     # ============================================================
     enable_reranker: bool = Field(default=False, description="是否开启重排序")
     enable_content_guard: bool = Field(default=False, description="是否启用内容审查")
-    enable_content_guard_llm: bool = Field(default=False, description="是否启用LLM内容审查")
+    enable_content_guard_llm: bool = Field(
+        default=False, description="是否启用LLM内容审查"
+    )
     enable_web_search: bool = Field(default=False, description="是否启用网络搜索")
 
     # ============================================================
     # 模型配置
     # ============================================================
     default_model: str = Field(
-        default="siliconflow/deepseek-ai/DeepSeek-V3.2",
+        default="dashscope/qwen3.5-397b-a17b",
         description="默认对话模型",
     )
     fast_model: str = Field(
-        default="siliconflow/THUDM/GLM-4-9B-0414",
+        default="dashscope/qwen3.5-flash",
         description="快速响应模型",
     )
     embed_model: str = Field(
@@ -163,7 +165,9 @@ class Config(BaseModel):
                 else:
                     # 添加新的提供商
                     self.model_names[provider] = ChatModelProvider(**provider_data)
-            logger.info(f"Loaded custom model configurations for {len(model_names_data)} providers")
+            logger.info(
+                f"Loaded custom model configurations for {len(model_names_data)} providers"
+            )
         except Exception as e:
             logger.error(f"Failed to load model names: {e}")
 
@@ -185,7 +189,9 @@ class Config(BaseModel):
                 self._load_custom_model_providers(custom_config["model_names"])
 
         except Exception as e:
-            logger.error(f"Failed to load custom providers from {custom_config_file}: {e}")
+            logger.error(
+                f"Failed to load custom providers from {custom_config_file}: {e}"
+            )
 
     def _load_custom_model_providers(self, providers_data):
         """加载自定义模型供应商"""
@@ -203,7 +209,9 @@ class Config(BaseModel):
         self.model_dir = os.environ.get("MODEL_DIR") or self.model_dir
         if self.model_dir:
             if os.path.exists(self.model_dir):
-                logger.debug(f"Model directory ({self.model_dir}) contains: {os.listdir(self.model_dir)}")
+                logger.debug(
+                    f"Model directory ({self.model_dir}) contains: {os.listdir(self.model_dir)}"
+                )
             else:
                 logger.warning(
                     f"Model directory ({self.model_dir}) does not exist. If not configured, please ignore it."
@@ -226,10 +234,14 @@ class Config(BaseModel):
             self.enable_web_search = True
 
         # 获取可用的模型提供商
-        self.valuable_model_provider = [k for k, v in self.model_provider_status.items() if v]
+        self.valuable_model_provider = [
+            k for k, v in self.model_provider_status.items() if v
+        ]
 
         if not self.valuable_model_provider:
-            raise ValueError("No model provider available, please check your `.env` file.")
+            raise ValueError(
+                "No model provider available, please check your `.env` file."
+            )
 
     def save(self):
         """保存配置到 TOML 文件（仅保存用户修改的字段）"""
@@ -278,11 +290,17 @@ class Config(BaseModel):
         )
 
         # 添加模型信息（转换为字典格式供前端使用）
-        config_dict["model_names"] = {provider: info.model_dump() for provider, info in self.model_names.items()}
-        config_dict["embed_model_names"] = {
-            model_id: info.model_dump() for model_id, info in self.embed_model_names.items()
+        config_dict["model_names"] = {
+            provider: info.model_dump() for provider, info in self.model_names.items()
         }
-        config_dict["reranker_names"] = {model_id: info.model_dump() for model_id, info in self.reranker_names.items()}
+        config_dict["embed_model_names"] = {
+            model_id: info.model_dump()
+            for model_id, info in self.embed_model_names.items()
+        }
+        config_dict["reranker_names"] = {
+            model_id: info.model_dump()
+            for model_id, info in self.reranker_names.items()
+        }
 
         # 添加运行时状态信息
         config_dict["model_provider_status"] = self.model_provider_status
@@ -294,10 +312,14 @@ class Config(BaseModel):
                 fields_info[field_name] = {
                     "des": field_info.description,
                     "default": field_info.default,
-                    "type": field_info.annotation.__name__
-                    if hasattr(field_info.annotation, "__name__")
-                    else str(field_info.annotation),
-                    "exclude": field_info.exclude if hasattr(field_info, "exclude") else False,
+                    "type": (
+                        field_info.annotation.__name__
+                        if hasattr(field_info.annotation, "__name__")
+                        else str(field_info.annotation)
+                    ),
+                    "exclude": (
+                        field_info.exclude if hasattr(field_info, "exclude") else False
+                    ),
                 }
         config_dict["_config_items"] = fields_info
 
@@ -326,12 +348,16 @@ class Config(BaseModel):
 
     def __getitem__(self, key: str) -> Any:
         """支持字典式访问 config[key]"""
-        logger.warning("Using deprecated dict-style access for Config. Please use attribute access instead.")
+        logger.warning(
+            "Using deprecated dict-style access for Config. Please use attribute access instead."
+        )
         return getattr(self, key, None)
 
     def __setitem__(self, key: str, value: Any):
         """支持字典式赋值 config[key] = value"""
-        logger.warning("Using deprecated dict-style assignment for Config. Please use attribute access instead.")
+        logger.warning(
+            "Using deprecated dict-style assignment for Config. Please use attribute access instead."
+        )
         setattr(self, key, value)
 
     def update(self, other: dict):
@@ -368,14 +394,17 @@ class Config(BaseModel):
             if provider_name:
                 # 只保存特定 provider 的修改
                 if provider_name in self.model_names:
-                    user_config["model_names"][provider_name] = self.model_names[provider_name].model_dump()
+                    user_config["model_names"][provider_name] = self.model_names[
+                        provider_name
+                    ].model_dump()
                     # 记录具体修改的 provider
                     self._modified_providers.add(provider_name)
                     logger.info(f"Saved models config for provider: {provider_name}")
             else:
                 # 保存所有 model_names
                 user_config["model_names"] = {
-                    provider: info.model_dump() for provider, info in self.model_names.items()
+                    provider: info.model_dump()
+                    for provider, info in self.model_names.items()
                 }
                 # 记录整个 model_names 字段的修改
                 self._user_modified_fields.add("model_names")
@@ -406,7 +435,11 @@ class Config(BaseModel):
             # 处理环境变量，移除 ${} 包裹
             if "env" in provider_data and provider_data["env"]:
                 env_value = provider_data["env"]
-                if isinstance(env_value, str) and env_value.startswith("${") and env_value.endswith("}"):
+                if (
+                    isinstance(env_value, str)
+                    and env_value.startswith("${")
+                    and env_value.endswith("}")
+                ):
                     provider_data["env"] = env_value[2:-1]
 
             # 确保标记为自定义供应商
@@ -447,7 +480,11 @@ class Config(BaseModel):
             # 处理环境变量，移除 ${} 包裹
             if "env" in provider_data and provider_data["env"]:
                 env_value = provider_data["env"]
-                if isinstance(env_value, str) and env_value.startswith("${") and env_value.endswith("}"):
+                if (
+                    isinstance(env_value, str)
+                    and env_value.startswith("${")
+                    and env_value.endswith("}")
+                ):
                     provider_data["env"] = env_value[2:-1]
 
             # 检查供应商是否存在且为自定义供应商
@@ -537,7 +574,8 @@ class Config(BaseModel):
             custom_config = {}
             if custom_providers:
                 custom_config["model_names"] = {
-                    provider: info.model_dump() for provider, info in custom_providers.items()
+                    provider: info.model_dump()
+                    for provider, info in custom_providers.items()
                 }
 
             # 确保目录存在
@@ -550,7 +588,9 @@ class Config(BaseModel):
             logger.info(f"Custom providers saved to {custom_config_file}")
 
         except Exception as e:
-            logger.error(f"Failed to save custom providers to {custom_config_file}: {e}")
+            logger.error(
+                f"Failed to save custom providers to {custom_config_file}: {e}"
+            )
 
 
 # 全局配置实例

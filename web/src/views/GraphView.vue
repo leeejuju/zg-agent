@@ -737,7 +737,7 @@ const goToDatabasePage = () => {
 
 .container-outter {
   width: 100%;
-  height: calc(100vh - @graph-header-height);
+  height: calc(100% - @graph-header-height);
   overflow: hidden;
   background: var(--gray-10);
 
