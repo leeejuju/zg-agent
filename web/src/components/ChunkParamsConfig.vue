@@ -3,11 +3,31 @@
     <div class="params-info">
       <p>调整分块参数可以控制文本的切分方式，影响检索质量和文档加载效率。</p>
     </div>
-    <a-form :model="tempChunkParams" name="chunkConfig" autocomplete="off" layout="vertical">
-      <div class="chunk-row">
+    <a-form :model="localParams" name="chunkConfig" autocomplete="off" layout="vertical">
+      <a-form-item v-if="showPreset" name="chunk_preset_id">
+        <template #label>
+          <span class="chunk-preset-label">
+            分块策略
+            <a-tooltip :title="presetDescription">
+              <QuestionCircleOutlined class="chunk-preset-help-icon" />
+            </a-tooltip>
+          </span>
+        </template>
+        <a-select
+          v-model:value="localParams.chunk_preset_id"
+          :options="presetOptions"
+          style="width: 100%"
+        />
+        <p class="param-description">
+          预设策略对齐 RAGFlow：General、QA、Book、Laws。
+          <span v-if="allowPresetFollowDefault">留空时沿用知识库默认策略。</span>
+        </p>
+      </a-form-item>
+
+      <div class="chunk-row" v-if="showChunkSizeOverlap">
         <a-form-item label="Chunk Size" name="chunk_size">
           <a-input-number
-            v-model:value="tempChunkParams.chunk_size"
+            v-model:value="localParams.chunk_size"
             :min="100"
             :max="10000"
             style="width: 100%"
@@ -16,7 +36,7 @@
         </a-form-item>
         <a-form-item label="Chunk Overlap" name="chunk_overlap">
           <a-input-number
-            v-model:value="tempChunkParams.chunk_overlap"
+            v-model:value="localParams.chunk_overlap"
             :min="0"
             :max="1000"
             style="width: 100%"
@@ -31,7 +51,7 @@
         name="qa_separator"
       >
         <a-input
-          v-model:value="tempChunkParams.qa_separator"
+          v-model:value="localParams.qa_separator"
           placeholder="输入分隔符，例如 \n\n\n 或 ---"
           style="width: 100%"
         />
@@ -42,7 +62,15 @@
 </template>
 
 <script setup>
-defineProps({
+import { computed } from 'vue'
+import { QuestionCircleOutlined } from '@ant-design/icons-vue'
+import {
+  CHUNK_PRESET_OPTIONS,
+  CHUNK_PRESET_LABEL_MAP,
+  getChunkPresetDescription
+} from '@/utils/chunk_presets'
+
+const props = defineProps({
   tempChunkParams: {
     type: Object,
     required: true
@@ -50,8 +78,49 @@ defineProps({
   showQaSplit: {
     type: Boolean,
     default: true
+  },
+  showChunkSizeOverlap: {
+    type: Boolean,
+    default: true
+  },
+  showPreset: {
+    type: Boolean,
+    default: true
+  },
+  allowPresetFollowDefault: {
+    type: Boolean,
+    default: false
+  },
+  databasePresetId: {
+    type: String,
+    default: 'general'
   }
 })
+
+// 使用 computed 包装，直接返回原始对象供表单修改
+// 表单修改会直接作用于 tempChunkParams（父组件的ref），实现双向绑定
+const localParams = computed(() => props.tempChunkParams)
+
+const presetOptions = computed(() => {
+  const options = []
+  const defaultPresetLabel = CHUNK_PRESET_LABEL_MAP[props.databasePresetId] || 'General'
+
+  if (props.allowPresetFollowDefault) {
+    options.push({
+      value: '',
+      label: `沿用知识库默认（${defaultPresetLabel}）`
+    })
+  }
+
+  options.push(...CHUNK_PRESET_OPTIONS.map(({ value, label }) => ({ value, label })))
+
+  return options
+})
+
+const effectivePresetId = computed(
+  () => props.tempChunkParams.chunk_preset_id || props.databasePresetId || 'general'
+)
+const presetDescription = computed(() => getChunkPresetDescription(effectivePresetId.value))
 </script>
 
 <style scoped>
@@ -91,5 +160,17 @@ defineProps({
   color: var(--gray-400);
   margin: 4px 0 0 0;
   line-height: 1.4;
+}
+
+.chunk-preset-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chunk-preset-help-icon {
+  color: var(--gray-500);
+  cursor: help;
+  font-size: 14px;
 }
 </style>

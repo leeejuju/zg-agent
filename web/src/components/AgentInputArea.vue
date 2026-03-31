@@ -1,25 +1,24 @@
 <template>
   <MessageInputComponent
     ref="inputRef"
-    :key="inputKey"
     :model-value="modelValue"
     @update:modelValue="updateValue"
     :is-loading="isLoading"
     :disabled="disabled"
     :send-button-disabled="sendButtonDisabled"
     :placeholder="placeholder"
-    :force-multi-line="hasStateContent"
     :mention="mention"
     @send="handleSend"
     @keydown="handleKeyDown"
   >
     <template #top>
-      <ImagePreviewComponent
-        v-if="currentImage"
-        :image-data="currentImage"
-        @remove="handleImageRemoved"
-        class="image-preview-wrapper"
-      />
+      <div v-if="currentImage" class="input-top-stack">
+        <ImagePreviewComponent
+          :image-data="currentImage"
+          @remove="handleImageRemoved"
+          class="image-preview-wrapper"
+        />
+      </div>
     </template>
     <template #options-left>
       <AttachmentOptionsComponent
@@ -33,30 +32,31 @@
     <template #actions-left>
       <div class="input-actions-left">
         <!-- State Toggle Button -->
-        <div
-          v-if="hasStateContent"
-          class="state-toggle-btn"
+        <button
+          v-if="hasActiveThread"
+          class="input-action-btn"
           :class="{ active: isPanelOpen }"
           @click="$emit('toggle-panel')"
           title="查看工作状态"
         >
-          <FolderCode :size="14" />
+          <FolderCode :size="18" />
           <span>状态</span>
-        </div>
+        </button>
+      </div>
+    </template>
+    <template #actions-right>
+      <div class="input-actions-right">
+        <slot name="actions-left-extra"></slot>
       </div>
     </template>
   </MessageInputComponent>
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
-import { message } from 'ant-design-vue'
+import { ref } from 'vue'
 import MessageInputComponent from '@/components/MessageInputComponent.vue'
 import ImagePreviewComponent from '@/components/ImagePreviewComponent.vue'
 import AttachmentOptionsComponent from '@/components/AttachmentOptionsComponent.vue'
-import { threadApi } from '@/apis'
-import { AgentValidator } from '@/utils/agentValidator'
-import { handleChatError, handleValidationError } from '@/utils/errorHandler'
 import { FolderCode } from 'lucide-vue-next'
 
 const props = defineProps({
@@ -64,77 +64,31 @@ const props = defineProps({
   isLoading: { type: Boolean, default: false },
   disabled: { type: Boolean, default: false },
   sendButtonDisabled: { type: Boolean, default: false },
-  placeholder: { type: String, default: '输入问题...' },
+  mention: { type: Object, default: () => null },
   supportsFileUpload: { type: Boolean, default: false },
-  agentId: { type: String, default: '' },
-  threadId: { type: String, default: null },
-  ensureThread: { type: Function, required: true },
-  hasStateContent: { type: Boolean, default: false },
   isPanelOpen: { type: Boolean, default: false },
-  mention: { type: Object, default: () => null }
+  hasActiveThread: { type: Boolean, default: true }
 })
 
 const emit = defineEmits([
   'update:modelValue',
   'send',
   'keydown',
-  'attachment-changed',
+  'upload-attachment',
   'toggle-panel'
 ])
 
 const inputRef = ref(null)
 const currentImage = ref(null)
-
-// 用于强制重建输入组件的 key
-const inputKey = ref(0)
-
-// 监听 hasStateContent 变化，当从有 state 切换到无 state 时重建组件
-watch(
-  () => props.hasStateContent,
-  (newVal, oldVal) => {
-    // 当 hasStateContent 从 true 变为 false 时，重建输入组件
-    if (oldVal === true && newVal === false) {
-      inputKey.value++
-    }
-  }
-)
+const placeholder = '问点什么？使用 @ 可以提及哦~'
 
 const updateValue = (val) => {
   emit('update:modelValue', val)
 }
 
-const handleAttachmentUpload = async (files) => {
+const handleAttachmentUpload = (files) => {
   if (!files?.length) return
-  if (!AgentValidator.validateAgentIdWithError(props.agentId, '上传附件', handleValidationError))
-    return
-
-  const preferredTitle = files[0]?.name || '新的对话'
-  let threadId = props.threadId
-
-  if (!threadId) {
-    try {
-      threadId = await props.ensureThread(preferredTitle)
-    } catch (e) {
-      return
-    }
-  }
-
-  if (!threadId) {
-    message.error('创建对话失败，无法上传附件')
-    return
-  }
-
-  try {
-    const hide = message.loading({ content: '正在上传附件...', key: 'upload-attachment', duration: 0 })
-    for (const file of files) {
-      await threadApi.uploadThreadAttachment(threadId, file)
-    }
-    message.success({ content: '附件上传成功', key: 'upload-attachment', duration: 2 })
-    emit('attachment-changed', threadId)
-  } catch (error) {
-    message.destroy('upload-attachment')
-    handleChatError(error, 'upload')
-  }
+  emit('upload-attachment', files)
 }
 
 const handleImageUpload = (imageData) => {
@@ -159,6 +113,10 @@ const handleSend = () => {
 }
 
 const handleKeyDown = (e) => {
+  if (props.sendButtonDisabled) {
+    return
+  }
+
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault()
     handleSend()
@@ -180,14 +138,29 @@ defineExpose({
   gap: 8px;
 }
 
-.state-toggle-btn {
+.input-actions-right {
+  display: flex;
+  align-items: center;
+  margin-right: 8px;
+}
+
+.input-top-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+// 输入框操作按钮通用样式（穿透到 slot 内容）
+:deep(.input-action-btn) {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 8px;
-  height: 28px;
+  padding: 6px 8px;
+  // height: 28px;
   border-radius: 8px;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--gray-600);
   cursor: pointer;
   transition: all 0.2s ease;
@@ -196,18 +169,14 @@ defineExpose({
   border: none;
 
   &:hover {
-    color: var(--main-color);
-    background: var(--gray-100);
+    color: var(--gray-900);
+    background: var(--gray-50);
   }
 
   &.active {
-    color: var(--main-color);
-    background: var(--main-50);
+    color: var(--gray-900);
+    background: var(--gray-100);
     font-weight: 500;
-  }
-
-  &:active {
-    transform: scale(0.95);
   }
 
   &.disabled {
@@ -218,6 +187,20 @@ defineExpose({
 
   span {
     line-height: 1;
+  }
+}
+
+// slot 内容的 hide-text 响应式样式
+:deep(.hide-text) {
+  @media (max-width: 768px) {
+    display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .input-top-stack {
+    gap: 8px;
+    margin-bottom: 10px;
   }
 }
 </style>

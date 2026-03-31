@@ -8,7 +8,6 @@ export const useInfoStore = defineStore('info', () => {
   const isLoading = ref(false)
   const isLoaded = ref(false)
   const debugMode = ref(false)
-  const error = ref(null) // 错误信息
 
   // 计算属性 - 组织信息
   const organization = computed(
@@ -26,7 +25,8 @@ export const useInfoStore = defineStore('info', () => {
       infoConfig.value.branding || {
         name: '',
         title: '',
-        subtitle: ''
+        subtitle: '',
+        subtitles: []
       }
   )
 
@@ -36,12 +36,12 @@ export const useInfoStore = defineStore('info', () => {
   const actions = computed(() => infoConfig.value.actions || [])
 
   // 计算属性 - 页脚信息
-  const footer = computed(
-    () =>
-      infoConfig.value.footer || {
-        copyright: ''
-      }
-  )
+  const footer = computed(() => ({
+    copyright: '',
+    user_agreement_url: '',
+    privacy_policy_url: '',
+    ...(infoConfig.value.footer || {})
+  }))
 
   // 动作方法
   function setInfoConfig(newConfig) {

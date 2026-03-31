@@ -3,7 +3,6 @@ import {
   apiPost,
   apiDelete,
   apiPut,
-  apiAdminGet,
   apiAdminPost,
   apiAdminDelete,
   apiRequest
@@ -23,18 +22,17 @@ import { useUserStore } from '@/stores/user'
 export const agentApi = {
   /**
    * 发送聊天消息到指定智能体（流式响应）
-   * @param {string} agentId - 智能体ID
    * @param {Object} data - 聊天数据
    * @returns {Promise} - 聊天响应流
    */
-  sendAgentMessage: (agentId, data, options = {}) => {
+  sendAgentMessage: (data, options = {}) => {
     const { signal, headers: extraHeaders, ...restOptions } = options || {}
     const baseHeaders = {
       'Content-Type': 'application/json',
       ...useUserStore().getAuthHeaders()
     }
 
-    return fetch(`/api/chat/agent/${agentId}`, {
+    return fetch('/api/chat/agent', {
       method: 'POST',
       body: JSON.stringify(data),
       signal,
@@ -52,6 +50,20 @@ export const agentApi = {
    * @returns {Promise} - 聊天响应
    */
   simpleCall: (query) => apiPost('/api/chat/call', { query }),
+
+  /**
+   * 生成对话标题
+   * @param {string} query - 查询内容
+   * @param {Object} modelSpec - 模型配置
+   * @returns {Promise<string>} - 生成的标题
+   */
+  generateTitle: async (query, modelSpec) => {
+    const response = await apiPost('/api/chat/call', {
+      query: `根据以下对话内容生成一个简短的标题（最多30个字符，中英文均可），不要包含 markdown 标记：\n\n${query.slice(0, 2000)}`,
+      meta: { model_spec: modelSpec }
+    })
+    return response.response
+  },
 
   /**
    * 获取默认智能体
@@ -78,8 +90,7 @@ export const agentApi = {
    * @param {string} threadId - 会话ID
    * @returns {Promise} - 历史消息
    */
-  getAgentHistory: (agentId, threadId) =>
-    apiGet(`/api/chat/agent/${agentId}/history?thread_id=${threadId}`),
+  getAgentHistory: (threadId) => apiGet(`/api/chat/thread/${threadId}/history`),
 
   /**
    * 获取指定会话的 AgentState
@@ -87,8 +98,7 @@ export const agentApi = {
    * @param {string} threadId - 会话ID
    * @returns {Promise} - AgentState
    */
-  getAgentState: (agentId, threadId) =>
-    apiGet(`/api/chat/agent/${agentId}/state?thread_id=${threadId}`),
+  getAgentState: (threadId) => apiGet(`/api/chat/thread/${threadId}/state`),
 
   /**
    * Submit feedback for a message
@@ -123,28 +133,6 @@ export const agentApi = {
   updateProviderModels: (provider, models) =>
     apiPost(`/api/chat/models/update?model_provider=${provider}`, models),
 
-  /**
-   * 获取智能体配置
-   * @param {string} agentName - 智能体名称
-   * @returns {Promise} - 智能体配置
-   */
-  getAgentConfig: async (agentName) => {
-    return apiAdminGet(`/api/chat/agent/${agentName}/config`)
-  },
-
-  /**
-   * 保存智能体配置
-   * @param {string} agentName - 智能体名称
-   * @param {Object} config - 配置对象
-   * @param {Object} options - 额外参数 (e.g., { reload_graph: true })
-   * @returns {Promise} - 保存结果
-   */
-  saveAgentConfig: async (agentName, config, options = {}) => {
-    const queryParams = new URLSearchParams(options).toString()
-    const url = `/api/chat/agent/${agentName}/config` + (queryParams ? `?${queryParams}` : '')
-    return apiAdminPost(url, config)
-  },
-
   getAgentConfigs: (agentId) => apiGet(`/api/chat/agent/${agentId}/configs`),
 
   getAgentConfigProfile: (agentId, configId) =>
@@ -174,18 +162,18 @@ export const agentApi = {
   /**
    * 恢复被人工审批中断的对话（流式响应）
    * @param {string} agentId - 智能体ID
-   * @param {Object} data - 恢复数据 { thread_id, approved }
+   * @param {Object} data - 恢复数据 { thread_id, answer: { question_id: answer }, approved }
    * @param {Object} options - 可选参数（signal, headers等）
    * @returns {Promise} - 恢复响应流
    */
-  resumeAgentChat: (agentId, data, options = {}) => {
+  resumeAgentChat: (threadId, data, options = {}) => {
     const { signal, headers: extraHeaders, ...restOptions } = options || {}
     const baseHeaders = {
       'Content-Type': 'application/json',
       ...useUserStore().getAuthHeaders()
     }
 
-    return fetch(`/api/chat/agent/${agentId}/resume`, {
+    return fetch(`/api/chat/thread/${threadId}/resume`, {
       method: 'POST',
       body: JSON.stringify(data),
       signal,
@@ -195,6 +183,62 @@ export const agentApi = {
       },
       ...restOptions
     })
+  },
+
+  /**
+   * 创建异步运行任务（Run）
+   * @param {Object} data - run 请求体
+   * @returns {Promise<Object>}
+   */
+  createAgentRun: (data) =>
+    apiPost('/api/chat/runs', {
+      query: data.query,
+      agent_config_id: data.agent_config_id,
+      thread_id: data.thread_id,
+      meta: data.meta || {},
+      image_content: data.image_content || null
+    }),
+
+  /**
+   * 获取 Run 状态
+   * @param {string} runId - run ID
+   * @returns {Promise<Object>}
+   */
+  getAgentRun: (runId) => apiGet(`/api/chat/runs/${runId}`),
+
+  /**
+   * 取消 Run
+   * @param {string} runId - run ID
+   * @returns {Promise<Object>}
+   */
+  cancelAgentRun: (runId) => apiPost(`/api/chat/runs/${runId}/cancel`, {}),
+
+  /**
+   * 获取线程活跃 Run
+   * @param {string} threadId - 线程ID
+   * @returns {Promise<Object>}
+   */
+  getThreadActiveRun: (threadId) => apiGet(`/api/chat/thread/${threadId}/active_run`),
+
+  /**
+   * 打开 Run 事件 SSE 连接（调用方负责关闭）
+   * @param {string} runId - run ID
+   * @param {string|number} afterSeq - 起始 seq/cursor
+   * @param {Object} options - { signal }
+   * @returns {Promise<Response>}
+   */
+  streamAgentRunEvents: (runId, afterSeq = '0', options = {}) => {
+    const { signal } = options
+    return fetch(
+      `/api/chat/runs/${runId}/events?after_seq=${encodeURIComponent(String(afterSeq))}`,
+      {
+        method: 'GET',
+        headers: {
+          ...useUserStore().getAuthHeaders()
+        },
+        signal
+      }
+    )
   }
 }
 
@@ -230,11 +274,20 @@ export const multimodalApi = {
 export const threadApi = {
   /**
    * 获取对话线程列表
-   * @param {string} agentId - 智能体ID
+   * @param {string | null | undefined} agentId - 智能体ID，可选；不传时返回全部智能体对话
+   * @param {number} limit - 返回数量限制，默认100
+   * @param {number} offset - 偏移量，默认0
    * @returns {Promise} - 对话线程列表
    */
-  getThreads: (agentId) => {
-    const url = `/api/chat/threads?agent_id=${agentId}`
+  getThreads: (agentId = null, limit = 100, offset = 0) => {
+    const params = new URLSearchParams({
+      limit: String(limit),
+      offset: String(offset)
+    })
+    if (agentId) {
+      params.set('agent_id', agentId)
+    }
+    const url = `/api/chat/threads?${params.toString()}`
     return apiGet(url)
   },
 
@@ -256,13 +309,13 @@ export const threadApi = {
    * 更新对话线程
    * @param {string} threadId - 对话线程ID
    * @param {string} title - 对话标题
-   * @param {string} description - 对话描述
+   * @param {boolean} is_pinned - 是否置顶
    * @returns {Promise} - 更新结果
    */
-  updateThread: (threadId, title, description) =>
+  updateThread: (threadId, title, is_pinned) =>
     apiPut(`/api/chat/thread/${threadId}`, {
       title,
-      description
+      is_pinned
     }),
 
   /**
@@ -278,6 +331,57 @@ export const threadApi = {
    * @returns {Promise}
    */
   getThreadAttachments: (threadId) => apiGet(`/api/chat/thread/${threadId}/attachments`),
+
+  /**
+   * 列出线程文件（目录）
+   * @param {string} threadId
+   * @param {string} path
+   * @param {boolean} recursive
+   * @returns {Promise}
+   */
+  listThreadFiles: (threadId, path = '/home/gem/user-data', recursive = false) =>
+    apiGet(
+      `/api/chat/thread/${threadId}/files?path=${encodeURIComponent(path)}&recursive=${recursive}`
+    ),
+
+  /**
+   * 读取线程文本文件内容（分页）
+   * @param {string} threadId
+   * @param {string} path
+   * @param {number} offset
+   * @param {number} limit
+   * @returns {Promise}
+   */
+  readThreadFile: (threadId, path, offset = 0, limit = 2000) =>
+    apiGet(
+      `/api/chat/thread/${threadId}/files/content?path=${encodeURIComponent(path)}&offset=${offset}&limit=${limit}`
+    ),
+
+  /**
+   * 获取线程文件下载/预览 URL
+   * @param {string} threadId
+   * @param {string} path
+   * @param {boolean} download
+   * @returns {string}
+   */
+  getThreadArtifactUrl: (threadId, path, download = false) => {
+    const encodedPath = path
+      .split('/')
+      .filter(Boolean)
+      .map((segment) => encodeURIComponent(segment))
+      .join('/')
+    const query = download ? '?download=true' : ''
+    return `/api/chat/thread/${threadId}/artifacts/${encodedPath}${query}`
+  },
+
+  /**
+   * 下载线程文件（带鉴权）
+   * @param {string} threadId
+   * @param {string} path
+   * @returns {Promise<Response>}
+   */
+  downloadThreadArtifact: (threadId, path) =>
+    apiGet(threadApi.getThreadArtifactUrl(threadId, path, true), {}, true, 'blob'),
 
   /**
    * 上传附件

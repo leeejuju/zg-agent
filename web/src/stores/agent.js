@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { agentApi } from '@/apis/agent_api'
+import { agentApi, databaseApi, mcpApi, skillApi } from '@/apis'
 import { handleChatError } from '@/utils/errorHandler'
 import { useUserStore } from '@/stores/user'
 
@@ -13,6 +13,11 @@ export const useAgentStore = defineStore(
     const agents = ref([])
     const selectedAgentId = ref(null)
     const defaultAgentId = ref(null)
+
+    // 资源相关状态
+    const availableKnowledgeBases = ref([])
+    const availableMcps = ref([])
+    const availableSkills = ref([])
 
     // 智能体配置相关状态
     const agentConfig = ref({})
@@ -92,6 +97,24 @@ export const useAgentStore = defineStore(
 
     // ==================== 方法 ====================
     /**
+     * 获取可提及的资源（知识库、MCP、Skills）
+     */
+    async function fetchMentionResources() {
+      try {
+        const [dbsRes, mcpsRes, skillsRes] = await Promise.all([
+          databaseApi.getAccessibleDatabases().catch(() => ({ databases: [] })),
+          mcpApi.getMcpServers().catch(() => ({ data: [] })),
+          skillApi.listSkills().catch(() => ({ data: [] }))
+        ])
+        availableKnowledgeBases.value = dbsRes.databases || []
+        availableMcps.value = mcpsRes.data || []
+        availableSkills.value = skillsRes.data || []
+      } catch (e) {
+        console.warn('Failed to fetch mention resources:', e)
+      }
+    }
+
+    /**
      * 初始化 store
      */
     async function initialize() {
@@ -104,6 +127,7 @@ export const useAgentStore = defineStore(
       try {
         await fetchAgents()
         await fetchDefaultAgent()
+        await fetchMentionResources()
 
         if (!selectedAgent.value) {
           if (defaultAgent.value) {
@@ -319,6 +343,18 @@ export const useAgentStore = defineStore(
               loadedConfig[key] = item.default
             }
           }
+
+          if (
+            loadedConfig[key] !== undefined &&
+            loadedConfig[key] !== null &&
+            loadedConfig[key] !== '' &&
+            (item?.type === 'number' || item?.type === 'int' || item?.type === 'float')
+          ) {
+            const numericValue = Number(loadedConfig[key])
+            if (!Number.isNaN(numericValue)) {
+              loadedConfig[key] = item.type === 'int' ? Math.trunc(numericValue) : numericValue
+            }
+          }
         })
 
         agentConfig.value = loadedConfig
@@ -344,6 +380,7 @@ export const useAgentStore = defineStore(
      * 保存智能体配置
      * @param {Object} options - 额外参数 (e.g., { reload_graph: true })
      */
+    // eslint-disable-next-line no-unused-vars
     async function saveAgentConfig(options = {}) {
       const targetAgentId = selectedAgentId.value
       const targetConfigId = selectedAgentConfigId.value
@@ -449,6 +486,9 @@ export const useAgentStore = defineStore(
       agents.value = []
       selectedAgentId.value = null
       defaultAgentId.value = null
+      availableKnowledgeBases.value = []
+      availableMcps.value = []
+      availableSkills.value = []
       agentConfig.value = {}
       originalAgentConfig.value = {}
       agentConfigs.value = {}
@@ -468,6 +508,9 @@ export const useAgentStore = defineStore(
       agents,
       selectedAgentId,
       defaultAgentId,
+      availableKnowledgeBases,
+      availableMcps,
+      availableSkills,
       agentConfig,
       originalAgentConfig,
       agentDetails,
@@ -495,6 +538,7 @@ export const useAgentStore = defineStore(
       fetchAgents,
       fetchAgentDetail,
       fetchDefaultAgent,
+      fetchMentionResources,
       setDefaultAgent,
       selectAgent,
       selectAgentConfig,

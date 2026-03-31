@@ -1,4 +1,4 @@
-import { apiAdminGet, apiAdminPost, apiAdminPut, apiAdminDelete, apiRequest } from './base'
+import { apiGet, apiAdminGet, apiAdminPost, apiAdminPut, apiAdminDelete, apiRequest } from './base'
 
 /**
  * 知识库管理API模块
@@ -75,7 +75,7 @@ export const databaseApi = {
    * @returns {Promise} - 可访问的知识库列表
    */
   getAccessibleDatabases: async () => {
-    return apiAdminGet('/api/knowledge/databases/accessible')
+    return apiGet('/api/knowledge/databases/accessible')
   }
 }
 
@@ -143,6 +143,27 @@ export const documentApi = {
    */
   deleteDocument: async (dbId, docId) => {
     return apiAdminDelete(`/api/knowledge/databases/${dbId}/documents/${docId}`)
+  },
+
+  /**
+   * 批量删除文档
+   * @param {string} dbId - 知识库ID
+   * @param {Array} fileIds - 文件ID列表
+   * @returns {Promise} - 批量删除结果
+   */
+  batchDeleteDocuments: async (dbId, fileIds) => {
+    return apiRequest(
+      `/api/knowledge/databases/${dbId}/documents/batch`,
+      {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(fileIds)
+      },
+      true,
+      'json'
+    )
   },
 
   /**
@@ -451,6 +472,15 @@ export const evaluationApi = {
    */
   deleteBenchmark: async (benchmarkId) => {
     return apiAdminDelete(`/api/evaluation/benchmarks/${benchmarkId}`)
+  },
+
+  /**
+   * 下载评估基准
+   * @param {string} benchmarkId - 基准ID
+   * @returns {Promise} - Response对象
+   */
+  downloadBenchmark: async (benchmarkId) => {
+    return apiAdminGet(`/api/evaluation/benchmarks/${benchmarkId}/download`, {}, 'blob')
   },
 
   /**

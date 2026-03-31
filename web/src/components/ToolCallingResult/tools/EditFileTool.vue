@@ -35,15 +35,12 @@ const parsedArgs = computed(() => {
   if (typeof args === 'object') return args
   try {
     return JSON.parse(args)
-  } catch (e) {
+  } catch {
     return {}
   }
 })
 
-const filePath = computed(() => {
-  const path = parsedArgs.value.file_path || ''
-  return path.startsWith('/') ? path.slice(1) : path
-})
+const filePath = computed(() => parsedArgs.value.file_path || '')
 
 const addedLines = computed(() => {
   const newStr = parsedArgs.value.new_string || ''

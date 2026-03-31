@@ -18,7 +18,7 @@
           :modelValue="String(resultContent)"
           :theme="theme"
           previewTheme="github"
-          class="md-preview-wrapper"
+          class="md-preview-wrapper flat-md-preview"
         />
       </div>
     </template>
@@ -48,7 +48,7 @@ const parsedArgs = computed(() => {
   if (typeof args === 'object') return args
   try {
     return JSON.parse(args)
-  } catch (e) {
+  } catch {
     return {}
   }
 })

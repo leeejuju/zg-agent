@@ -4,17 +4,21 @@
       :current-chat-id="currentChatId"
       :chats-list="chatsList"
       :is-sidebar-open="chatUIStore.isSidebarOpen"
+      :is-floating="isSidebarFloating"
       :is-initial-render="localUIState.isInitialRender"
       :single-mode="props.singleMode"
       :agents="agents"
       :selected-agent-id="currentAgentId"
       :is-creating-new-chat="chatUIStore.creatingNewChat"
+      :has-more-chats="hasMoreChats"
+      :is-loading-more="isLoadingMoreChats"
       @create-chat="createNewChat"
       @select-chat="selectChat"
       @delete-chat="deleteChat"
       @rename-chat="renameChat"
+      @toggle-pin="togglePinChat"
       @toggle-sidebar="toggleSidebar"
-      @open-agent-modal="openAgentModal"
+      @load-more-chats="loadMoreChats"
       :class="{
         'sidebar-open': chatUIStore.isSidebarOpen,
         'no-transition': localUIState.isInitialRender
@@ -23,11 +27,23 @@
     <div class="chat">
       <div class="chat-header">
         <div class="header__left">
-          <slot name="header-left" class="nav-btn"></slot>
+          <slot name="header-left"></slot>
+          <div
+            v-if="!chatUIStore.isSidebarOpen && !userStore.isAdmin"
+            type="button"
+            class="sidebar-logo-toggle"
+            @click="toggleSidebar"
+          >
+            <img v-if="sidebarLogo" :src="sidebarLogo" alt="logo" class="sidebar-logo-image" />
+            <PanelLeftOpen v-else class="sidebar-logo-fallback" size="18" />
+            <div class="sidebar-expand-overlay">
+              <PanelLeftOpen class="nav-btn-icon" size="18" />
+            </div>
+          </div>
           <div
             type="button"
             class="agent-nav-btn"
-            v-if="!chatUIStore.isSidebarOpen"
+            v-if="!chatUIStore.isSidebarOpen && userStore.isAdmin"
             @click="toggleSidebar"
           >
             <PanelLeftOpen class="nav-btn-icon" size="18" />
@@ -47,16 +63,19 @@
             <MessageCirclePlus v-else class="nav-btn-icon" size="16" />
             <span class="text">新对话</span>
           </div>
-          <div v-if="!props.singleMode" class="agent-nav-btn" @click="openAgentModal">
-            <LoaderCircle v-if="!currentAgent" class="nav-btn-icon loading-icon" size="18" />
-            <Bot v-else :size="18" class="nav-btn-icon" />
-            <span class="text hide-text">
-              {{ currentAgentName || '选择智能体' }}
-            </span>
-            <ChevronDown size="16" class="switch-icon" />
+          <a-divider
+            v-if="currentThread?.title && currentThread.title !== '新的对话'"
+            type="vertical"
+          />
+          <div
+            v-if="currentThread?.title && currentThread.title !== '新的对话'"
+            class="conversation-title"
+          >
+            {{ currentThread.title }}
           </div>
         </div>
         <div class="header__right">
+          <UserInfoComponent v-if="!userStore.isAdmin" />
           <!-- AgentState 显示按钮已移动到输入框底部 -->
           <slot name="header-right"></slot>
         </div>
@@ -64,8 +83,8 @@
 
       <div class="chat-content-container">
         <!-- Main Chat Area -->
-        <div class="chat-main" ref="chatMainContainer">
-          <div class="chat-box" ref="messagesContainer">
+        <div class="chat-main" ref="chatMainRef">
+          <div class="chat-box">
             <div class="conv-box" v-for="(conv, index) in conversations" :key="index">
               <AgentMessageComponent
                 v-for="(message, msgIndex) in conv.messages"
@@ -84,8 +103,9 @@
               <RefsComponent
                 v-if="shouldShowRefs(conv)"
                 :message="getLastMessage(conv)"
-                :show-refs="['model', 'copy']"
+                :show-refs="['model', 'copy', 'sources']"
                 :is-latest-message="false"
+                :sources="getConversationSources(conv)"
               />
             </div>
 
@@ -105,10 +125,9 @@
             <!-- 人工审批弹窗 - 放在输入框上方 -->
             <HumanApprovalModal
               :visible="approvalState.showModal"
-              :question="approvalState.question"
-              :operation="approvalState.operation"
-              @approve="handleApprove"
-              @reject="handleReject"
+              :questions="approvalState.questions"
+              @submit="handleQuestionSubmit"
+              @cancel="handleQuestionCancel"
             />
 
             <div class="message-input-wrapper">
@@ -120,27 +139,41 @@
 
               <!-- 打招呼区域 - 在输入框上方 -->
               <div v-if="!conversations.length" class="chat-examples-input">
-                <h1>👋 您好，我是{{ currentAgentName }}！</h1>
+                <h1>{{ randomGreeting }}</h1>
               </div>
 
+              <div v-if="showStartAgentSegment" class="agent-segment-wrapper">
+                <a-segmented
+                  :value="currentAgentId"
+                  :options="agentSegmentOptions"
+                  @change="handleStartAgentChange"
+                />
+              </div>
+
+              <AgentArtifactsCard
+                :artifacts="currentArtifacts"
+                :thread-id="currentChatId"
+                :agent-id="currentThread?.agent_id || currentAgentId"
+                :agent-config-id="selectedAgentConfigId"
+              />
+
               <AgentInputArea
-                ref="messageInputRef"
                 v-model="userInput"
                 :is-loading="isProcessing"
                 :disabled="!currentAgent"
-                :send-button-disabled="(!userInput || !currentAgent) && !isProcessing"
-                placeholder="输入问题..."
-                :supports-file-upload="supportsFileUpload"
-                :agent-id="currentAgentId"
-                :thread-id="currentChatId"
-                :ensure-thread="ensureActiveThread"
-                :has-state-content="hasAgentStateContent"
-                :is-panel-open="isAgentPanelOpen"
+                :send-button-disabled="isSendButtonDisabled"
                 :mention="mentionConfig"
+                :supports-file-upload="supportsFileUpload"
+                :is-panel-open="isAgentPanelOpen"
+                :has-active-thread="!!currentChatId"
                 @send="handleSendOrStop"
-                @attachment-changed="handleAgentStateRefresh"
+                @upload-attachment="handleAttachmentUpload"
                 @toggle-panel="toggleAgentPanel"
-              />
+              >
+                <template #actions-left-extra>
+                  <slot name="input-actions-left"></slot>
+                </template>
+              </AgentInputArea>
 
               <!-- 示例问题 -->
               <div
@@ -159,8 +192,8 @@
                 </div>
               </div>
 
-              <div class="bottom-actions" v-else>
-                <p class="note">请注意辨别内容的可靠性</p>
+              <div class="bottom-actions" v-if="conversations.length > 0">
+                <p class="note">当前智能体：{{ currentThreadAgentName }}；请注意辨别内容的可靠性</p>
               </div>
             </div>
           </div>
@@ -172,20 +205,27 @@
           class="agent-panel-wrapper"
           ref="panelWrapperRef"
           :class="{
-            'is-visible': isAgentPanelOpen && hasAgentStateContent,
-            'no-transition': isResizing
+            'is-visible': isAgentPanelOpen,
+            'no-transition': isResizing,
+            'is-expanded': isAgentPanelExpanded
           }"
           :style="{
-            flexBasis: isAgentPanelOpen && hasAgentStateContent ? `${panelRatio * 100}%` : '0px'
+            flexBasis: isAgentPanelOpen ? `${panelRatio * 100}%` : '0px'
           }"
         >
           <AgentPanel
-            v-if="isAgentPanelOpen && hasAgentStateContent"
+            v-if="isAgentPanelOpen"
             :agent-state="currentAgentState"
+            :thread-files="currentThreadFiles"
             :thread-id="currentChatId"
+            :agent-id="currentThread?.agent_id || currentAgentId"
+            :agent-config-id="selectedAgentConfigId"
             :panel-ratio="panelRatio"
+            :supports-todo="supportsTodo"
+            :is-expanded="isAgentPanelExpanded"
             @refresh="handleAgentStateRefresh"
             @close="toggleAgentPanel"
+            @toggle-expand="togglePanelExpanded"
             @resize="handlePanelResize"
             @resizing="handleResizingChange"
           />
@@ -196,47 +236,81 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, watch, nextTick, computed, onUnmounted } from 'vue'
+import { ref, reactive, onMounted, watch, nextTick, computed, onUnmounted, h } from 'vue'
 import { message } from 'ant-design-vue'
 import AgentInputArea from '@/components/AgentInputArea.vue'
 import AgentMessageComponent from '@/components/AgentMessageComponent.vue'
 import ChatSidebarComponent from '@/components/ChatSidebarComponent.vue'
 import RefsComponent from '@/components/RefsComponent.vue'
-import { PanelLeftOpen, MessageCirclePlus, LoaderCircle, ChevronDown, Bot } from 'lucide-vue-next'
+import { PanelLeftOpen, MessageCirclePlus, LoaderCircle, Bot, Telescope } from 'lucide-vue-next'
 import { handleChatError, handleValidationError } from '@/utils/errorHandler'
 import { ScrollController } from '@/utils/scrollController'
 import { AgentValidator } from '@/utils/agentValidator'
 import { useAgentStore } from '@/stores/agent'
 import { useChatUIStore } from '@/stores/chatUI'
+import { useInfoStore } from '@/stores/info'
+import { useUserStore } from '@/stores/user'
+import { useConfigStore } from '@/stores/config'
 import { storeToRefs } from 'pinia'
 import { MessageProcessor } from '@/utils/messageProcessor'
-import { agentApi, threadApi, databaseApi, mcpApi } from '@/apis'
+import { agentApi, threadApi } from '@/apis'
 import HumanApprovalModal from '@/components/HumanApprovalModal.vue'
 import { useApproval } from '@/composables/useApproval'
+import { useAgentThreadState } from '@/composables/useAgentThreadState'
+import { useAgentRunStream } from '@/composables/useAgentRunStream'
 import { useAgentStreamHandler } from '@/composables/useAgentStreamHandler'
+import { useStreamSmoother } from '@/composables/useStreamSmoother'
+import { useAgentMentionConfig } from '@/composables/useAgentMentionConfig'
+import AgentArtifactsCard from '@/components/AgentArtifactsCard.vue'
 import AgentPanel from '@/components/AgentPanel.vue'
+import UserInfoComponent from '@/components/UserInfoComponent.vue'
 
 // ==================== PROPS & EMITS ====================
 const props = defineProps({
   agentId: { type: String, default: '' },
   singleMode: { type: Boolean, default: true }
 })
-const emit = defineEmits(['open-config', 'open-agent-modal'])
+const emit = defineEmits(['thread-change'])
 
 // ==================== STORE MANAGEMENT ====================
 const agentStore = useAgentStore()
 const chatUIStore = useChatUIStore()
+const infoStore = useInfoStore()
+const userStore = useUserStore()
+const configStore = useConfigStore()
 const {
   agents,
   selectedAgentId,
   defaultAgentId,
   selectedAgentConfigId,
   agentConfig,
-  configurableItems
+  configurableItems,
+  availableKnowledgeBases,
+  availableMcps,
+  availableSkills
 } = storeToRefs(agentStore)
+const { organization } = storeToRefs(infoStore)
 
 // ==================== LOCAL CHAT & UI STATE ====================
 const userInput = ref('')
+const sendCooldownActive = ref(false)
+let sendCooldownTimer = null
+const sidebarLogo = computed(() => organization.value?.logo || organization.value?.avatar || '')
+const useRunsApi =
+  import.meta.env.VITE_USE_RUNS_API === 'true' &&
+  localStorage.getItem('force_legacy_stream') !== 'true'
+
+// 预设的打招呼文本
+const greetingMessages = [
+  '👋 您好，有什么可以帮您？',
+  '👋 你好！有什么想聊的吗？',
+  '👋 嘿，有什么我可以帮助你的？',
+  '👋 欢迎！今天想讨论什么话题？',
+  '👋 你好呀，随时为你服务！'
+]
+
+// 随机选择一个打招呼文本
+const randomGreeting = greetingMessages[Math.floor(Math.random() * greetingMessages.length)]
 
 // 从智能体元数据获取示例问题
 const exampleQuestions = computed(() => {
@@ -244,20 +318,12 @@ const exampleQuestions = computed(() => {
   let examples = []
   if (agentId && agents.value && agents.value.length > 0) {
     const agent = agents.value.find((a) => a.id === agentId)
-    examples = agent ? agent.examples || [] : []
+    examples = agent ? agent.metadata?.examples || [] : []
   }
   return examples.map((text, index) => ({
     id: index + 1,
     text: text
   }))
-})
-
-// Keep per-thread streaming scratch data in a consistent shape.
-const createOnGoingConvState = () => ({
-  msgChunks: {},
-  currentRequestKey: null,
-  currentAssistantKey: null,
-  toolCallBuffers: {}
 })
 
 // 业务状态（保留在组件本地）
@@ -266,27 +332,40 @@ const chatState = reactive({
   // 以threadId为键的线程状态
   threadStates: {}
 })
+const streamSmoother = useStreamSmoother({
+  getThreadState: (threadId) => chatState.threadStates[threadId] || null
+})
+const { getThreadState, resetOnGoingConv, stopThreadStream } = useAgentThreadState({
+  chatState,
+  getCurrentThreadId: () => chatState.currentThreadId,
+  onStopThread: (threadId) => streamSmoother.flushThread(threadId),
+  onBeforeResetThread: (threadId) => streamSmoother.resetThread(threadId),
+  onBeforeCleanupThread: (threadId) => streamSmoother.resetThread(threadId)
+})
 
 // 组件级别的线程和消息状态
 const threads = ref([])
 const threadMessages = ref({})
+const hasMoreChats = ref(true) // 是否还有更多对话可加载
+const isLoadingMoreChats = ref(false) // 加载更多对话中
+const threadFilesMap = ref({})
+const threadAttachmentsMap = ref({})
 
 // 本地 UI 状态（仅在本组件使用）
 const localUIState = reactive({
   isInitialRender: true
 })
 
-// Mention resources
-const availableKnowledgeBases = ref([])
-const availableMcps = ref([])
-
 // Agent Panel State
 const isAgentPanelOpen = ref(false)
+const isAgentPanelExpanded = ref(false)
 const isResizing = ref(false)
-const panelRatio = ref(0.4) // 面板宽度比例 (0-1)
+const panelRatio = ref(0.3) // 面板宽度比例 (0-1)
 const panelWrapperRef = ref(null) // 直接操作 DOM
-const minPanelRatio = 0.3 // 最小比例 30%
-const maxPanelRatio = 0.6 // 最大比例 60%
+const minPanelRatio = 0.2 // 最小比例 20%
+const maxPanelRatio = 0.8 // 最大比例 80%
+let resizeStartX = 0
+let resizeStartWidth = 0
 let panelContainerWidth = 0
 
 // ==================== COMPUTED PROPERTIES ====================
@@ -314,6 +393,17 @@ const currentThread = computed(() => {
   return threads.value.find((thread) => thread.id === currentChatId.value) || null
 })
 
+const currentThreadAgentName = computed(() => {
+  const threadAgentId = currentThread.value?.agent_id
+  if (threadAgentId && agents.value?.length) {
+    const threadAgent = agents.value.find((agent) => agent.id === threadAgentId)
+    if (threadAgent?.name) {
+      return threadAgent.name
+    }
+  }
+  return currentAgentName.value
+})
+
 // 检查当前智能体是否支持文件上传
 const supportsFileUpload = computed(() => {
   if (!currentAgent.value) return false
@@ -336,89 +426,42 @@ const supportsFiles = computed(() => {
 const currentAgentState = computed(() => {
   return currentChatId.value ? getThreadState(currentChatId.value)?.agentState || null : null
 })
-
-const countFiles = (files) => {
-  // 支持 dict 格式（StateBackend 格式）和 array 格式
-  if (!files) return 0
-  if (typeof files === 'object' && !Array.isArray(files)) {
-    // dict 格式: {"/attachments/file.md": {...}, ...}
-    return Object.keys(files).length
-  }
-  if (Array.isArray(files)) {
-    // array 格式
-    let c = 0
-    for (const item of files) {
-      if (item && typeof item === 'object') c += Object.keys(item).length
-    }
-    return c
-  }
-  return 0
-}
+const currentThreadFiles = computed(() => {
+  if (!currentChatId.value) return []
+  return threadFilesMap.value[currentChatId.value] || []
+})
+const currentThreadAttachments = computed(() => {
+  if (!currentChatId.value) return []
+  return threadAttachmentsMap.value[currentChatId.value] || []
+})
+const currentArtifacts = computed(() => {
+  const artifacts = currentAgentState.value?.artifacts
+  return Array.isArray(artifacts) ? artifacts : []
+})
 
 const hasAgentStateContent = computed(() => {
   const s = currentAgentState.value
-  if (!s) return false
-  const todoCount = Array.isArray(s.todos) ? s.todos.length : 0
-  const fileCount = countFiles(s.files)
+  if (!s && currentThreadFiles.value.length === 0) return false
+  const todoCount = Array.isArray(s?.todos) ? s.todos.length : 0
+  const fileCount = currentThreadFiles.value.filter((item) => item?.is_dir !== true).length
   return todoCount > 0 || fileCount > 0
 })
 
-const mentionConfig = computed(() => {
-  const rawFiles = currentAgentState.value?.files || {}
-  const files = []
-
-  // 处理 files - 兼容字典格式 {"/path/file": {content: [...]}} 和旧数组格式
-  if (typeof rawFiles === 'object' && !Array.isArray(rawFiles) && rawFiles !== null) {
-    // 新格式：字典格式 {"/attachments/xxx/file.md": {...}}
-    Object.entries(rawFiles).forEach(([filePath, fileData]) => {
-      files.push({
-        path: filePath,
-        ...fileData
-      })
-    })
-  } else if (Array.isArray(rawFiles)) {
-    // 旧格式：数组格式
-    rawFiles.forEach((item) => {
-      if (typeof item === 'object' && item !== null) {
-        Object.entries(item).forEach(([filePath, fileData]) => {
-          files.push({
-            path: filePath,
-            ...fileData
-          })
-        })
-      }
-    })
+// 监听 hasAgentStateContent 从 false → true 时，自动展开面板
+watch(hasAgentStateContent, (newVal, oldVal) => {
+  if (newVal && !oldVal) {
+    // 从无状态变为有状态时，自动展开面板
+    isAgentPanelOpen.value = true
   }
-
-  // Filter KBs and MCPs based on agent config
-  const configItems = configurableItems.value || {}
-  const currentConfig = agentConfig.value || {}
-  const allowedKbNames = new Set()
-  const allowedMcpNames = new Set()
-
-  Object.entries(configItems).forEach(([key, item]) => {
-    const kind = item?.template_metadata?.kind
-    const val = currentConfig[key]
-
-    if (Array.isArray(val)) {
-      if (kind === 'knowledges') {
-        val.forEach((v) => allowedKbNames.add(v))
-      } else if (kind === 'mcps') {
-        val.forEach((v) => allowedMcpNames.add(v))
-      }
-    }
-  })
-
-  const knowledgeBases = availableKnowledgeBases.value.filter((kb) => allowedKbNames.has(kb.name))
-  const mcps = availableMcps.value.filter((mcp) => allowedMcpNames.has(mcp.name))
-
-  if (!files.length && !knowledgeBases.length && !mcps.length) return null
-
-  return {
-    files,
-    knowledgeBases,
-    mcps
-  }
+})
+const { mentionConfig } = useAgentMentionConfig({
+  currentAgentState,
+  currentThreadAttachments,
+  configurableItems,
+  agentConfig,
+  availableKnowledgeBases,
+  availableMcps,
+  availableSkills
 })
 
 const currentThreadMessages = computed(() => threadMessages.value[currentChatId.value] || [])
@@ -474,23 +517,102 @@ const conversations = computed(() => {
   return historyConvs
 })
 
+// 智能体图标映射
+const agentIconMap = {
+  ChatbotAgent: Bot,
+  DeepAgent: Telescope
+}
+
+const getAgentIconComponent = (agentId) => {
+  return agentIconMap[agentId] || Bot
+}
+
+const agentSegmentOptions = computed(() => {
+  return (agents.value || []).map((agent) => {
+    const IconComponent = getAgentIconComponent(agent.id)
+    return {
+      label: () =>
+        h('div', { class: 'agent-option-label' }, [
+          h(IconComponent, { size: 16, class: 'agent-option-icon' }),
+          h('span', null, agent.name || 'Unknown')
+        ]),
+      value: agent.id
+    }
+  })
+})
+
+const showStartAgentSegment = computed(() => {
+  return !props.singleMode && !conversations.value.length && agentSegmentOptions.value.length > 1
+})
+
+const handleStartAgentChange = async (agentId) => {
+  if (!agentId || agentId === currentAgentId.value) return
+  if (conversations.value.length > 0) return
+  try {
+    await agentStore.selectAgent(agentId)
+  } catch (error) {
+    handleChatError(error, 'load')
+  }
+}
+
 const isLoadingMessages = computed(() => chatUIStore.isLoadingMessages)
 const isStreaming = computed(() => {
   const threadState = currentThreadState.value
   return threadState ? threadState.isStreaming : false
 })
 const isProcessing = computed(() => isStreaming.value)
+const isSendButtonDisabled = computed(() => {
+  return (
+    sendCooldownActive.value || ((!userInput.value || !currentAgent.value) && !isProcessing.value)
+  )
+})
+
+const startSendCooldown = () => {
+  sendCooldownActive.value = true
+  if (sendCooldownTimer) {
+    clearTimeout(sendCooldownTimer)
+  }
+  sendCooldownTimer = setTimeout(() => {
+    sendCooldownActive.value = false
+    sendCooldownTimer = null
+  }, 2000)
+}
 
 // ==================== SCROLL & RESIZE HANDLING ====================
-// Update scroll controller to target .chat-main
 const scrollController = new ScrollController('.chat-main')
+const chatMainRef = ref(null)
+const isSidebarFloating = ref(false)
+let chatMainResizeObserver = null
 
 onMounted(() => {
   nextTick(() => {
-    // Update event listener to target .chat-main
     const chatMainContainer = document.querySelector('.chat-main')
     if (chatMainContainer) {
       chatMainContainer.addEventListener('scroll', scrollController.handleScroll, { passive: true })
+    }
+
+    if (window.ResizeObserver && chatMainRef.value) {
+      chatMainResizeObserver = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const width = entry.contentRect.width
+          const isTakingSpace = chatUIStore.isSidebarOpen && !isSidebarFloating.value
+
+          if (isTakingSpace) {
+            if (width < 600) {
+              isSidebarFloating.value = true
+              chatUIStore.isSidebarOpen = false
+              localStorage.setItem('chat_sidebar_open', 'false')
+            }
+          } else {
+            if (width >= 880) {
+              isSidebarFloating.value = false
+            } else {
+              isSidebarFloating.value = true
+            }
+          }
+        }
+      })
+      chatMainResizeObserver.observe(chatMainRef.value)
     }
   })
   setTimeout(() => {
@@ -500,82 +622,92 @@ onMounted(() => {
 
 onUnmounted(() => {
   scrollController.cleanup()
+  if (chatMainResizeObserver) {
+    chatMainResizeObserver.disconnect()
+  }
+  if (sendCooldownTimer) {
+    clearTimeout(sendCooldownTimer)
+    sendCooldownTimer = null
+  }
   // 清理所有线程状态
   resetOnGoingConv()
 })
 
-// ==================== THREAD STATE MANAGEMENT ====================
-// 获取指定线程的状态，如果不存在则创建
-const getThreadState = (threadId) => {
-  if (!threadId) return null
-  if (!chatState.threadStates[threadId]) {
-    chatState.threadStates[threadId] = {
-      isStreaming: false,
-      streamAbortController: null,
-      onGoingConv: createOnGoingConvState(),
-      agentState: null // 添加 agentState 字段
-    }
-  }
-  return chatState.threadStates[threadId]
-}
-
-// 清理指定线程的状态
-const cleanupThreadState = (threadId) => {
-  if (!threadId) return
-  const threadState = chatState.threadStates[threadId]
-  if (threadState) {
-    if (threadState.streamAbortController) {
-      threadState.streamAbortController.abort()
-    }
-    delete chatState.threadStates[threadId]
-  }
-}
-
-// ==================== STREAM HANDLING LOGIC ====================
-const resetOnGoingConv = (threadId = null) => {
-  console.log(
-    `🔄 [RESET] Resetting on going conversation: ${new Date().toLocaleTimeString()}.${new Date().getMilliseconds()}`,
-    threadId
-  )
-
-  const targetThreadId = threadId || currentChatId.value
-
-  if (targetThreadId) {
-    // 清理指定线程的状态
-    const threadState = getThreadState(targetThreadId)
-    if (threadState) {
-      if (threadState.streamAbortController) {
-        threadState.streamAbortController.abort()
-        threadState.streamAbortController = null
-      }
-
-      // 直接重置对话状态
-      threadState.onGoingConv = createOnGoingConvState()
-    }
-  } else {
-    // 如果没有当前线程，清理所有线程状态
-    Object.keys(chatState.threadStates).forEach((tid) => {
-      cleanupThreadState(tid)
-    })
-  }
-}
-
 // ==================== 线程管理方法 ====================
+const setThreadAgentConfigId = (threadId, agentConfigId) => {
+  if (!threadId) return
+  const thread = threads.value.find((item) => item.id === threadId)
+  if (thread) {
+    thread.metadata = {
+      ...(thread.metadata || {}),
+      agent_config_id: agentConfigId ?? null
+    }
+  }
+}
+
+const syncSelectedConfigForThread = async (thread) => {
+  const threadAgentConfigId = thread?.metadata?.agent_config_id
+  if (!threadAgentConfigId) return
+
+  const targetAgentId = thread.agent_id || currentAgentId.value
+  if (!targetAgentId) return
+
+  const configList = agentStore.agentConfigs[targetAgentId] || []
+  if (!configList.length) {
+    await agentStore.fetchAgentConfigs(targetAgentId)
+  }
+
+  if (selectedAgentConfigId.value !== threadAgentConfigId) {
+    await agentStore.selectAgentConfig(threadAgentConfigId)
+  }
+}
+
 // 获取当前智能体的线程列表
 const fetchThreads = async (agentId = null) => {
-  const targetAgentId = agentId || currentAgentId.value
-  if (!targetAgentId) return
+  const targetAgentId = props.singleMode ? agentId || currentAgentId.value : agentId
+  if (props.singleMode && !targetAgentId) return
 
   chatUIStore.isLoadingThreads = true
   try {
-    const fetchedThreads = await threadApi.getThreads(targetAgentId)
+    const fetchedThreads = await threadApi.getThreads(targetAgentId, 100, 0)
     threads.value = fetchedThreads || []
+    // 如果返回的数量小于limit，说明没有更多了
+    hasMoreChats.value = fetchedThreads && fetchedThreads.length >= 100
   } catch (error) {
     console.error('Failed to fetch threads:', error)
     handleChatError(error, 'fetch')
     throw error
   } finally {
     chatUIStore.isLoadingThreads = false
+  }
+}
+
+// 加载更多对话
+const loadMoreChats = async () => {
+  if (isLoadingMoreChats.value || !hasMoreChats.value) return
+
+  const targetAgentId = props.singleMode ? currentAgentId.value : null
+  if (props.singleMode && !targetAgentId) return
+
+  isLoadingMoreChats.value = true
+  try {
+    const offset = threads.value.length
+    const fetchedThreads = await threadApi.getThreads(targetAgentId, 100, offset)
+    if (fetchedThreads && fetchedThreads.length > 0) {
+      // 去除重复的置顶对话（后端每次都返回所有置顶对话）
+      const existingIds = new Set(threads.value.map((t) => t.id))
+      const newThreads = fetchedThreads.filter((t) => !existingIds.has(t.id))
+
+      threads.value = [...threads.value, ...newThreads]
+      hasMoreChats.value = newThreads.length >= 100
+    } else {
+      hasMoreChats.value = false
+    }
+  } catch (error) {
+    console.error('Failed to load more chats:', error)
+    handleChatError(error, 'fetch')
+  } finally {
+    isLoadingMoreChats.value = false
   }
 }
 
@@ -589,6 +721,8 @@ const createThread = async (agentId, title = '新的对话') => {
     if (thread) {
       threads.value.unshift(thread)
       threadMessages.value[thread.id] = []
+      threadFilesMap.value[thread.id] = []
+      threadAttachmentsMap.value[thread.id] = []
     }
     return thread
   } catch (error) {
@@ -609,6 +743,8 @@ const deleteThread = async (threadId) => {
     await threadApi.deleteThread(threadId)
     threads.value = threads.value.filter((thread) => thread.id !== threadId)
     delete threadMessages.value[threadId]
+    delete threadFilesMap.value[threadId]
+    delete threadAttachmentsMap.value[threadId]
 
     if (chatState.currentThreadId === threadId) {
       chatState.currentThreadId = null
@@ -623,25 +759,43 @@ const deleteThread = async (threadId) => {
 }
 
 // 更新线程标题
-const updateThread = async (threadId, title) => {
-  if (!threadId || !title) return
+const updateThread = async (threadId, title, is_pinned) => {
+  if (!threadId) return
 
-  const normalizedTitle = String(title).replace(/\s+/g, ' ').trim().slice(0, 255)
-  if (!normalizedTitle) return
+  if (title) {
+    const normalizedTitle = String(title).replace(/\s+/g, ' ').trim().slice(0, 255)
+    if (!normalizedTitle) return
 
-  chatState.isRenamingThread = true
-  try {
-    await threadApi.updateThread(threadId, normalizedTitle)
-    const thread = threads.value.find((t) => t.id === threadId)
-    if (thread) {
-      thread.title = normalizedTitle
+    chatState.isRenamingThread = true
+    try {
+      await threadApi.updateThread(threadId, normalizedTitle, is_pinned)
+      const thread = threads.value.find((t) => t.id === threadId)
+      if (thread) {
+        thread.title = normalizedTitle
+        if (is_pinned !== undefined) {
+          thread.is_pinned = is_pinned
+        }
+      }
+    } catch (error) {
+      console.error('Failed to update thread:', error)
+      handleChatError(error, 'update')
+      throw error
+    } finally {
+      chatState.isRenamingThread = false
     }
-  } catch (error) {
-    console.error('Failed to update thread:', error)
-    handleChatError(error, 'update')
-    throw error
-  } finally {
-    chatState.isRenamingThread = false
+  } else if (is_pinned !== undefined) {
+    // 只更新置顶状态
+    try {
+      await threadApi.updateThread(threadId, null, is_pinned)
+      const thread = threads.value.find((t) => t.id === threadId)
+      if (thread) {
+        thread.is_pinned = is_pinned
+      }
+    } catch (error) {
+      console.error('Failed to update thread pin status:', error)
+      handleChatError(error, 'update')
+      throw error
+    }
   }
 }
 
@@ -655,11 +809,7 @@ const fetchThreadMessages = async ({ agentId, threadId, delay = 0 }) => {
   }
 
   try {
-    const response = await agentApi.getAgentHistory(agentId, threadId)
-    console.log(
-      `🔄 [FETCH] Thread messages: ${new Date().toLocaleTimeString()}.${new Date().getMilliseconds()}`,
-      response
-    )
+    const response = await agentApi.getAgentHistory(threadId)
     threadMessages.value[threadId] = response.history || []
   } catch (error) {
     handleChatError(error, 'load')
@@ -667,44 +817,50 @@ const fetchThreadMessages = async ({ agentId, threadId, delay = 0 }) => {
   }
 }
 
-const fetchAgentState = async (agentId, threadId) => {
-  if (!agentId || !threadId) return
+const fetchThreadFiles = async (threadId) => {
+  if (!threadId) return
   try {
-    const res = await agentApi.getAgentState(agentId, threadId)
-    // 确保更新 currentChatId 对应的 state，因为 currentAgentState 依赖它
-    // 如果 currentChatId 为 null，使用传入的 threadId
+    const response = await threadApi.listThreadFiles(threadId, '/home/gem/user-data', true)
+    const entries = Array.isArray(response?.files) ? response.files : []
+    threadFilesMap.value[threadId] = entries
+  } catch (error) {
+    console.warn('Failed to fetch thread files:', error)
+    threadFilesMap.value[threadId] = []
+  }
+}
+
+const fetchThreadAttachments = async (threadId) => {
+  if (!threadId) return
+  try {
+    const response = await threadApi.getThreadAttachments(threadId)
+    threadAttachmentsMap.value[threadId] = Array.isArray(response?.attachments)
+      ? response.attachments
+      : []
+  } catch (error) {
+    console.warn('Failed to fetch thread attachments:', error)
+    threadAttachmentsMap.value[threadId] = []
+  }
+}
+
+const refreshThreadFilesAndAttachments = async (threadId) => {
+  if (!threadId) return
+  await Promise.all([fetchThreadFiles(threadId), fetchThreadAttachments(threadId)])
+}
+
+const fetchAgentState = async (agentId, threadId) => {
+  if (!threadId) return
+  try {
+    const res = await agentApi.getAgentState(threadId)
     const targetChatId = currentChatId.value || threadId
-    console.log(
-      '[fetchAgentState] agentId:',
-      agentId,
-      'threadId:',
-      threadId,
-      'targetChatId:',
-      targetChatId,
-      'agent_state:',
-      JSON.stringify(res.agent_state || {})?.slice(0, 200)
-    )
     const ts = getThreadState(targetChatId)
     if (ts) {
       ts.agentState = res.agent_state || null
     } else {
-      // 如果 targetChatId 对应的 state 不存在，创建一个
       const newTs = getThreadState(threadId)
       if (newTs) newTs.agentState = res.agent_state || null
     }
-  } catch (error) {}
-}
-
-const fetchMentionResources = async () => {
-  try {
-    const [dbsRes, mcpsRes] = await Promise.all([
-      databaseApi.getAccessibleDatabases().catch(() => ({ databases: [] })),
-      mcpApi.getMcpServers().catch(() => ({ data: [] }))
-    ])
-    availableKnowledgeBases.value = dbsRes.databases || []
-    availableMcps.value = mcpsRes.data || []
-  } catch (e) {
-    console.warn('Failed to fetch mention resources', e)
+  } catch {
+    // 忽略状态拉取失败，不阻塞主流程
   }
 }
 
@@ -716,10 +872,50 @@ const ensureActiveThread = async (title = '新的对话') => {
       chatState.currentThreadId = newThread.id
       return newThread.id
     }
-  } catch (error) {
+  } catch {
     // createThread 已处理错误提示
   }
   return null
+}
+
+const handleAttachmentUpload = async (files) => {
+  if (!files?.length) return
+  if (
+    !AgentValidator.validateAgentIdWithError(
+      currentAgentId.value,
+      '上传附件',
+      handleValidationError
+    )
+  )
+    return
+
+  const preferredTitle = files[0]?.name || '新的对话'
+  let threadId = currentChatId.value
+
+  if (!threadId) {
+    threadId = await ensureActiveThread(preferredTitle)
+  }
+
+  if (!threadId) {
+    message.error('创建对话失败，无法上传附件')
+    return
+  }
+
+  try {
+    message.loading({
+      content: '正在上传附件...',
+      key: 'upload-attachment',
+      duration: 0
+    })
+    for (const file of files) {
+      await threadApi.uploadThreadAttachment(threadId, file)
+    }
+    message.success({ content: '附件上传成功', key: 'upload-attachment', duration: 2 })
+    await fetchAgentState(currentAgentId.value, threadId)
+  } catch (error) {
+    message.destroy('upload-attachment')
+    handleChatError(error, 'upload')
+  }
 }
 
 // ==================== 审批功能管理 ====================
@@ -729,12 +925,25 @@ const { approvalState, handleApproval, processApprovalInStream } = useApproval({
   fetchThreadMessages
 })
 
-const { handleAgentResponse } = useAgentStreamHandler({
+const { handleAgentResponse, handleStreamChunk } = useAgentStreamHandler({
   getThreadState,
   processApprovalInStream,
   currentAgentId,
   supportsTodo,
-  supportsFiles
+  supportsFiles,
+  streamSmoother
+})
+const { startRunStream, resumeActiveRunForThread, stopRunStreamSubscription } = useAgentRunStream({
+  getThreadState,
+  useRunsApi,
+  currentAgentId,
+  handleStreamChunk,
+  processApprovalInStream,
+  fetchThreadMessages,
+  fetchAgentState,
+  resetOnGoingConv,
+  onScrollToBottom: () => scrollController.scrollToBottom(),
+  streamSmoother
 })
 
 // 发送消息并处理流式响应
@@ -751,20 +960,18 @@ const sendMessage = async ({
     return Promise.reject(error)
   }
 
-  // 如果是新对话，用消息内容作为标题
-  if ((threadMessages.value[threadId] || []).length === 0) {
-    const autoTitle = text.replace(/\s+/g, ' ').trim().slice(0, 255)
-    if (autoTitle) {
-      void updateThread(threadId, autoTitle).catch(() => {})
-    }
+  if (!selectedAgentConfigId.value) {
+    const error = new Error('Missing agent_config_id')
+    handleChatError(error, 'send')
+    return Promise.reject(error)
   }
+
+  setThreadAgentConfigId(threadId, selectedAgentConfigId.value)
 
   const requestData = {
     query: text,
-    config: {
-      thread_id: threadId,
-      ...(selectedAgentConfigId.value ? { agent_config_id: selectedAgentConfigId.value } : {})
-    }
+    thread_id: threadId,
+    agent_config_id: selectedAgentConfigId.value
   }
 
   // 如果有图片，添加到请求中
@@ -773,7 +980,7 @@ const sendMessage = async ({
   }
 
   try {
-    return await agentApi.sendAgentMessage(agentId, requestData, signal ? { signal } : undefined)
+    return await agentApi.sendAgentMessage(requestData, signal ? { signal } : undefined)
   } catch (error) {
     handleChatError(error, 'send')
     throw error
@@ -781,86 +988,72 @@ const sendMessage = async ({
 }
 
 // ==================== CHAT ACTIONS ====================
-// 检查第一个对话是否为空
-const isFirstChatEmpty = () => {
-  if (threads.value.length === 0) return false
-  const firstThread = threads.value[0]
-  const firstThreadMessages = threadMessages.value[firstThread.id] || []
-  return firstThreadMessages.length === 0
-}
-
-// 如果第一个对话为空，直接切换到第一个对话
-const switchToFirstChatIfEmpty = async () => {
-  if (threads.value.length > 0 && isFirstChatEmpty()) {
-    await selectChat(threads.value[0].id)
-    return true
-  }
-  return false
+// 获取第一个非置顶的对话
+const getFirstNonPinnedChat = (chatList) => {
+  if (!chatList || chatList.length === 0) return null
+  return chatList.find((chat) => !chat.is_pinned) || chatList[0]
 }
 
 const createNewChat = async () => {
-  if (
-    !AgentValidator.validateAgentId(currentAgentId.value, '创建对话') ||
-    chatUIStore.creatingNewChat
-  )
-    return
-
-  // 如果第一个对话为空，直接切换到第一个对话而不是创建新对话
-  if (await switchToFirstChatIfEmpty()) return
-
-  // 只有当当前对话是第一个对话且为空时，才阻止创建新对话
-  const currentThreadIndex = threads.value.findIndex((thread) => thread.id === currentChatId.value)
-  if (currentChatId.value && conversations.value.length === 0 && currentThreadIndex === 0) return
-
-  chatUIStore.creatingNewChat = true
-  try {
-    const newThread = await createThread(currentAgentId.value, '新的对话')
-    if (newThread) {
-      // 中断之前线程的流式输出（如果存在）
-      const previousThreadId = chatState.currentThreadId
-      if (previousThreadId) {
-        const previousThreadState = getThreadState(previousThreadId)
-        if (previousThreadState?.isStreaming && previousThreadState.streamAbortController) {
-          previousThreadState.streamAbortController.abort()
-          previousThreadState.isStreaming = false
-          previousThreadState.streamAbortController = null
-        }
-      }
-
-      chatState.currentThreadId = newThread.id
-    }
-  } catch (error) {
-    handleChatError(error, 'create')
-  } finally {
-    chatUIStore.creatingNewChat = false
+  const previousThreadId = chatState.currentThreadId
+  if (previousThreadId) {
+    stopThreadStream(previousThreadId)
+    // run 模式下仅断开 SSE 订阅，不取消后台运行任务
+    stopRunStreamSubscription(previousThreadId)
   }
+  isAgentPanelOpen.value = false
+  // 进入未选中对话空态，路由由 thread-change 统一同步到 /agent
+  chatState.currentThreadId = null
 }
 
 const selectChat = async (chatId) => {
-  if (
-    !AgentValidator.validateAgentIdWithError(
-      currentAgentId.value,
-      '选择对话',
-      handleValidationError
-    )
-  )
+  const targetChat = threads.value.find((chat) => chat.id === chatId) || null
+  const targetAgentId = targetChat?.agent_id || currentAgentId.value
+  const previousThreadId = chatState.currentThreadId
+
+  if (!targetAgentId) {
+    handleValidationError('选择对话失败：缺少智能体信息')
+    return
+  }
+
+  if (!AgentValidator.validateAgentIdWithError(targetAgentId, '选择对话', handleValidationError))
     return
 
   // 中断之前线程的流式输出（如果存在）
-  const previousThreadId = chatState.currentThreadId
   if (previousThreadId && previousThreadId !== chatId) {
-    const previousThreadState = getThreadState(previousThreadId)
-    if (previousThreadState?.isStreaming && previousThreadState.streamAbortController) {
-      previousThreadState.streamAbortController.abort()
-      previousThreadState.isStreaming = false
-      previousThreadState.streamAbortController = null
+    stopThreadStream(previousThreadId)
+    // run 模式下仅断开 SSE 订阅，不取消后台运行任务
+    stopRunStreamSubscription(previousThreadId)
+  }
+
+  if (previousThreadId !== chatId) {
+    isAgentPanelOpen.value = false
+  }
+
+  // 先更新当前线程，确保底部智能体名称与选中项即时同步
+  chatState.currentThreadId = chatId
+
+  if (!props.singleMode && targetChat?.agent_id && targetChat.agent_id !== currentAgentId.value) {
+    try {
+      await agentStore.selectAgent(targetChat.agent_id)
+    } catch (error) {
+      chatState.currentThreadId = previousThreadId
+      handleChatError(error, 'load')
+      return
     }
   }
 
-  chatState.currentThreadId = chatId
+  try {
+    await syncSelectedConfigForThread(targetChat)
+  } catch (error) {
+    chatState.currentThreadId = previousThreadId
+    handleChatError(error, 'load')
+    return
+  }
+
   chatUIStore.isLoadingMessages = true
   try {
-    await fetchThreadMessages({ agentId: currentAgentId.value, threadId: chatId })
+    await fetchThreadMessages({ agentId: targetAgentId, threadId: chatId })
   } catch (error) {
     handleChatError(error, 'load')
   } finally {
@@ -869,7 +1062,41 @@ const selectChat = async (chatId) => {
 
   await nextTick()
   scrollController.scrollToBottomStaticForce()
-  await fetchAgentState(currentAgentId.value, chatId)
+  // await fetchAgentState(targetAgentId, chatId)
+  await handleAgentStateRefresh(chatId)
+  await resumeActiveRunForThread(chatId)
+}
+
+const selectThreadFromRoute = async (threadId) => {
+  if (!agentStore.isInitialized) {
+    await initAll()
+  }
+
+  if (!threadId) {
+    const previousThreadId = chatState.currentThreadId
+    if (previousThreadId) {
+      stopThreadStream(previousThreadId)
+      stopRunStreamSubscription(previousThreadId)
+    }
+    chatState.currentThreadId = null
+    return true
+  }
+
+  if (chatState.currentThreadId === threadId) {
+    return true
+  }
+
+  if (!threads.value.length || !threads.value.find((thread) => thread.id === threadId)) {
+    await loadChatsList()
+  }
+
+  const targetThread = threads.value.find((thread) => thread.id === threadId)
+  if (!targetThread) {
+    return false
+  }
+
+  await selectChat(threadId)
+  return true
 }
 
 const deleteChat = async (chatId) => {
@@ -885,11 +1112,8 @@ const deleteChat = async (chatId) => {
     await deleteThread(chatId)
     if (chatState.currentThreadId === chatId) {
       chatState.currentThreadId = null
-      // 如果删除的是当前对话，自动创建新对话
+      // 删除当前对话后回到空态，发送消息时再创建新线程
       await createNewChat()
-    } else if (chatsList.value.length > 0) {
-      // 如果删除的不是当前对话，选择第一个可用对话
-      await selectChat(chatsList.value[0].id)
     }
   } catch (error) {
     handleChatError(error, 'delete')
@@ -915,10 +1139,39 @@ const renameChat = async (data) => {
   }
 }
 
+const togglePinChat = async (chatId) => {
+  const chat = chatsList.value.find((c) => c.id === chatId)
+  if (!chat) return
+  try {
+    // 保存当前选中的对话ID
+    const prevChatId = currentChatId.value
+
+    await updateThread(chatId, null, !chat.is_pinned)
+
+    // 刷新对话列表
+    await loadChatsList()
+
+    // 恢复当前选中的对话
+    if (prevChatId) {
+      chatState.currentThreadId = prevChatId
+    }
+  } catch (error) {
+    handleChatError(error, 'pin')
+  }
+}
+
 const handleSendMessage = async ({ image } = {}) => {
-  console.log('AgentChatComponent: handleSendMessage payload image:', image)
   const text = userInput.value.trim()
-  if ((!text && !image) || !currentAgent.value || isProcessing.value) return
+  if ((!text && !image) || !currentAgent.value || isProcessing.value || sendCooldownActive.value)
+    return
+
+  if (!selectedAgentConfigId.value) {
+    message.error('请先选择智能体配置后再发送消息')
+    return
+  }
+
+  // 发送后进入短暂冷却，防止连续触发停止
+  startSendCooldown()
 
   let threadId = currentChatId.value
   if (!threadId) {
@@ -936,6 +1189,77 @@ const handleSendMessage = async ({ image } = {}) => {
 
   const threadState = getThreadState(threadId)
   if (!threadState) return
+
+  if (useRunsApi) {
+    if ((threadMessages.value[threadId] || []).length === 0) {
+      const autoTitle = text.replace(/\s+/g, ' ').trim().slice(0, 2000)
+      if (autoTitle) {
+        void (async () => {
+          try {
+            const generatedTitle = await agentApi.generateTitle(
+              autoTitle,
+              configStore.config?.fast_model
+            )
+            if (generatedTitle) {
+              const finalTitle = generatedTitle.slice(0, 30).replace(/\s+/g, ' ').trim()
+              if (finalTitle) {
+                void updateThread(threadId, finalTitle).catch(() => {})
+              }
+            }
+          } catch (e) {
+            console.error('Title generation failed:', e)
+            // 失败时使用原始文本作为标题
+            void updateThread(threadId, autoTitle.slice(0, 30)).catch(() => {})
+          }
+        })()
+      }
+    }
+
+    resetOnGoingConv(threadId)
+    threadState.isStreaming = true
+    try {
+      const runResp = await agentApi.createAgentRun({
+        query: text,
+        agent_config_id: selectedAgentConfigId.value,
+        thread_id: threadId,
+        image_content: image?.imageContent
+      })
+      const runId = runResp?.run_id
+      if (!runId) {
+        throw new Error('创建 run 失败：缺少 run_id')
+      }
+      await startRunStream(threadId, runId, 0)
+    } catch (error) {
+      threadState.isStreaming = false
+      handleChatError(error, 'send')
+    }
+    return
+  }
+
+  // 如果是新对话，用 fast-model 异步生成标题（不阻塞消息发送）
+  if ((threadMessages.value[threadId] || []).length === 0) {
+    const autoTitle = text.replace(/\s+/g, ' ').trim().slice(0, 2000)
+    if (autoTitle) {
+      void (async () => {
+        try {
+          const generatedTitle = await agentApi.generateTitle(
+            autoTitle,
+            configStore.config?.fast_model
+          )
+          if (generatedTitle) {
+            const finalTitle = generatedTitle.slice(0, 30).replace(/\s+/g, ' ').trim()
+            if (finalTitle) {
+              void updateThread(threadId, finalTitle).catch(() => {})
+            }
+          }
+        } catch (e) {
+          console.error('Title generation failed:', e)
+          // 失败时使用原始文本作为标题
+          void updateThread(threadId, autoTitle.slice(0, 30)).catch(() => {})
+        }
+      })()
+    }
+  }
 
   threadState.isStreaming = true
   resetOnGoingConv(threadId)
@@ -962,44 +1286,58 @@ const handleSendMessage = async ({ image } = {}) => {
   } finally {
     threadState.streamAbortController = null
     // 异步加载历史记录，保持当前消息显示直到历史记录加载完成
-    fetchThreadMessages({ agentId: currentAgentId.value, threadId: threadId }).finally(
-      () => {
-        // 历史记录加载完成后，安全地清空当前进行中的对话
-        resetOnGoingConv(threadId)
-        scrollController.scrollToBottom()
-      }
-    )
+    fetchThreadMessages({ agentId: currentAgentId.value, threadId: threadId }).finally(() => {
+      // 历史记录加载完成后，安全地清空当前进行中的对话
+      resetOnGoingConv(threadId)
+      handleAgentStateRefresh(threadId)
+      scrollController.scrollToBottom()
+    })
   }
 }
 
 // 发送或中断
 const handleSendOrStop = async (payload) => {
+  if (sendCooldownActive.value) {
+    return
+  }
+
   const threadId = currentChatId.value
   const threadState = getThreadState(threadId)
-  if (isProcessing.value && threadState && threadState.streamAbortController) {
-    // 中断生成
-    threadState.streamAbortController.abort()
-
-    // 中断后刷新消息历史，确保显示最新的状态
-    try {
-      await fetchThreadMessages({ agentId: currentAgentId.value, threadId: threadId })
-      message.info('已中断对话生成')
-    } catch (error) {
-      console.error('刷新消息历史失败:', error)
-      message.info('已中断对话生成')
+  if (isProcessing.value && threadState) {
+    if (useRunsApi && threadState.activeRunId) {
+      try {
+        await agentApi.cancelAgentRun(threadState.activeRunId)
+        message.info('已发送取消请求')
+      } catch (error) {
+        handleChatError(error, 'stop')
+      }
+      return
     }
-    return
+
+    if (threadState.streamAbortController) {
+      // 中断生成
+      threadState.streamAbortController.abort()
+
+      // 中断后刷新消息历史，确保显示最新的状态
+      try {
+        await fetchThreadMessages({ agentId: currentAgentId.value, threadId: threadId, delay: 500 })
+        fetchAgentState(currentAgentId.value, threadId)
+        message.info('已中断对话生成')
+      } catch (error) {
+        console.error('刷新消息历史失败:', error)
+        message.info('已中断对话生成')
+      }
+      return
+    }
   }
   await handleSendMessage(payload)
 }
 
 // ==================== 人工审批处理 ====================
-const handleApprovalWithStream = async (approved) => {
-  console.log('🔄 [STREAM] Starting resume stream processing')
-
+const handleApprovalWithStream = async (answer) => {
   const threadId = approvalState.threadId
   if (!threadId) {
-    message.error('无效的审批请求')
+    message.error('无效的提问请求')
     approvalState.showModal = false
     return
   }
@@ -1013,52 +1351,37 @@ const handleApprovalWithStream = async (approved) => {
 
   try {
     // 使用审批 composable 处理审批
-    const response = await handleApproval(
-      approved,
-      currentAgentId.value,
-      selectedAgentConfigId.value
-    )
+    const response = await handleApproval(answer, currentAgentId.value, selectedAgentConfigId.value)
 
     if (!response) return // 如果 handleApproval 抛出错误，这里不会执行
 
-    console.log('🔄 [STREAM] Processing resume streaming response')
-
     // 处理流式响应
-    await handleAgentResponse(response, threadId, (chunk) => {
-      console.log('🔄 [STREAM] Processing chunk:', chunk)
-    })
-
-    console.log('🔄 [STREAM] Resume stream processing completed')
+    await handleAgentResponse(response, threadId)
   } catch (error) {
-    console.error('❌ [STREAM] Resume stream failed:', error)
     if (error.name !== 'AbortError') {
       console.error('Resume approval error:', error)
-      // handleChatError 已在 useApproval 中调用
     }
   } finally {
-    console.log('🔄 [STREAM] Cleaning up streaming state')
     if (threadState) {
       threadState.isStreaming = false
       threadState.streamAbortController = null
     }
 
     // 异步加载历史记录，保持当前消息显示直到历史记录加载完成
-    fetchThreadMessages({ agentId: currentAgentId.value, threadId: threadId }).finally(
-      () => {
-        // 历史记录加载完成后，安全地清空当前进行中的对话
-        resetOnGoingConv(threadId)
-        scrollController.scrollToBottom()
-      }
-    )
+    fetchThreadMessages({ agentId: currentAgentId.value, threadId: threadId }).finally(() => {
+      resetOnGoingConv(threadId)
+      fetchAgentState(currentAgentId.value, threadId)
+      scrollController.scrollToBottom()
+    })
   }
 }
 
-const handleApprove = () => {
-  handleApprovalWithStream(true)
+const handleQuestionSubmit = (answer) => {
+  handleApprovalWithStream(answer)
 }
 
-const handleReject = () => {
-  handleApprovalWithStream(false)
+const handleQuestionCancel = () => {
+  handleApprovalWithStream('reject')
 }
 
 // 处理示例问题点击
@@ -1091,65 +1414,81 @@ const buildExportPayload = () => {
 }
 
 defineExpose({
-  getExportPayload: buildExportPayload
+  getExportPayload: buildExportPayload,
+  selectThreadFromRoute
 })
 
 const toggleSidebar = () => {
   chatUIStore.toggleSidebar()
 }
-const openAgentModal = () => emit('open-agent-modal')
 
 const handleAgentStateRefresh = async (threadId = null) => {
   if (!currentAgentId.value) return
-  // 优先使用传入的 threadId，否则使用当前的 currentChatId
-  let chatId = threadId || currentChatId.value
-  console.log(
-    '[handleAgentStateRefresh] input threadId:',
-    threadId,
-    'currentChatId:',
-    currentChatId.value,
-    'final chatId:',
-    chatId
-  )
+  const chatId = threadId || currentChatId.value
   if (!chatId) return
-  await fetchAgentState(currentAgentId.value, chatId)
+  await Promise.all([
+    fetchAgentState(currentAgentId.value, chatId),
+    refreshThreadFilesAndAttachments(chatId)
+  ])
 }
 
-const toggleAgentPanel = () => {
-  isAgentPanelOpen.value = !isAgentPanelOpen.value
+const toggleAgentPanel = async () => {
+  const nextOpen = !isAgentPanelOpen.value
+  isAgentPanelOpen.value = nextOpen
+
+  if (!nextOpen) {
+    isAgentPanelExpanded.value = false
+  }
+
+  if (nextOpen) {
+    await handleAgentStateRefresh()
+  }
+}
+
+const togglePanelExpanded = () => {
+  if (!isAgentPanelOpen.value) return
+  isAgentPanelExpanded.value = !isAgentPanelExpanded.value
 }
 
 // 处理面板宽度调整（使用比例）
 // 向右拖动(deltaX > 0)让面板变窄，向左拖动(deltaX < 0)让面板变宽
-const handlePanelResize = (deltaX) => {
+const handlePanelResize = (clientX) => {
   if (!panelWrapperRef.value) return
 
-  // 初始化容器宽度
   if (!panelContainerWidth) {
     const container = document.querySelector('.chat-content-container')
     panelContainerWidth = container ? container.clientWidth : window.innerWidth
   }
 
-  const currentWidth = panelWrapperRef.value.offsetWidth
-  // 反转 deltaX：向右拖(deltaX > 0)让面板变窄
-  const newWidth = currentWidth - deltaX
+  const deltaX = clientX - resizeStartX
+  const newWidth = resizeStartWidth - deltaX
   const newRatio = newWidth / panelContainerWidth
 
-  // 限制在合理范围内
   if (newRatio >= minPanelRatio && newRatio <= maxPanelRatio) {
-    // 直接操作 DOM，不触发 Vue 响应式，使用 !important 确保不被覆盖
     panelWrapperRef.value.style.setProperty('flex', `0 0 ${newWidth}px`, 'important')
   }
 }
 
 // 拖拽状态变化时，同步最终状态到 Vue 响应式数据
-const handleResizingChange = (isResizingState) => {
+const handleResizingChange = (isResizingState, clientX = 0) => {
   isResizing.value = isResizingState
 
-  // 拖拽结束时，同步 DOM 宽度到响应式数据
+  if (isResizingState && panelWrapperRef.value) {
+    resizeStartX = clientX
+    resizeStartWidth = panelWrapperRef.value.offsetWidth
+    if (!panelContainerWidth) {
+      const container = document.querySelector('.chat-content-container')
+      panelContainerWidth = container ? container.clientWidth : window.innerWidth
+    }
+    return
+  }
+
   if (!isResizingState && panelWrapperRef.value && panelContainerWidth) {
     const finalWidth = panelWrapperRef.value.offsetWidth
     panelRatio.value = finalWidth / panelContainerWidth
+    panelWrapperRef.value.style.removeProperty('flex')
+    resizeStartX = 0
+    resizeStartWidth = 0
     panelContainerWidth = 0 // 重置，供下次使用
   }
 }
@@ -1182,24 +1521,30 @@ const showMsgRefs = (msg) => {
 
   // 只有真正完成的消息才显示 refs
   if (msg.isLast && msg.status === 'finished') {
-    return ['copy']
+    return ['copy', 'sources']
   }
   return false
 }
 
+const getConversationSources = (conv) => {
+  return MessageProcessor.extractSourcesFromConversation(conv, availableKnowledgeBases.value)
+}
+
 // ==================== LIFECYCLE & WATCHERS ====================
 const loadChatsList = async () => {
-  const agentId = currentAgentId.value
-  if (!agentId) {
+  const agentId = props.singleMode ? currentAgentId.value : null
+  if (props.singleMode && !agentId) {
     console.warn('No agent selected, cannot load chats list')
     threads.value = []
     chatState.currentThreadId = null
+    threadFilesMap.value = {}
+    threadAttachmentsMap.value = {}
     return
   }
 
   try {
     await fetchThreads(agentId)
-    if (currentAgentId.value !== agentId) return
+    if (props.singleMode && currentAgentId.value !== agentId) return
 
     // 如果当前线程不在线程列表中，清空当前线程
     if (
@@ -1209,9 +1554,9 @@ const loadChatsList = async () => {
       chatState.currentThreadId = null
     }
 
-    // 如果有线程但没有选中任何线程，自动选择第一个
-    if (threads.value.length > 0 && !chatState.currentThreadId) {
-      await selectChat(threads.value[0].id)
+    // singleMode 保持旧行为：自动选择首个可用对话
+    if (props.singleMode && threads.value.length > 0 && !chatState.currentThreadId) {
+      await selectChat(getFirstNonPinnedChat(threads.value).id)
     }
   } catch (error) {
     handleChatError(error, 'load')
@@ -1223,7 +1568,6 @@ const initAll = async () => {
     if (!agentStore.isInitialized) {
       await agentStore.initialize()
     }
-    await fetchMentionResources()
   } catch (error) {
     handleChatError(error, 'load')
   }
@@ -1237,10 +1581,19 @@ onMounted(async () => {
 watch(
   currentAgentId,
   async (newAgentId, oldAgentId) => {
+    if (!props.singleMode) {
+      if (oldAgentId === undefined) {
+        await loadChatsList()
+      }
+      return
+    }
+
     if (newAgentId !== oldAgentId) {
       // 清理当前线程状态
       chatState.currentThreadId = null
       threadMessages.value = {}
+      threadFilesMap.value = {}
+      threadAttachmentsMap.value = {}
       // 清理所有线程状态
       resetOnGoingConv()
 
@@ -1263,6 +1616,11 @@ watch(
   },
   { deep: true, flush: 'post' }
 )
+
+watch(currentChatId, (threadId, oldThreadId) => {
+  if (threadId === oldThreadId) return
+  emit('thread-change', threadId || '')
+})
 </script>
 
 <style lang="less" scoped>
@@ -1302,6 +1660,7 @@ watch(
     .header__right {
       display: flex;
       align-items: center;
+      gap: 8px;
     }
 
     .switch-icon {
@@ -1311,6 +1670,59 @@ watch(
 
     .agent-nav-btn:hover .switch-icon {
       color: var(--main-500);
+    }
+
+    .sidebar-logo-toggle {
+      position: relative;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      border: 1px solid var(--gray-150);
+      background: var(--gray-0);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .sidebar-logo-image {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      object-fit: cover;
+    }
+
+    .sidebar-logo-fallback {
+      color: var(--gray-700);
+    }
+
+    .sidebar-expand-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--gray-100);
+      color: var(--gray-900);
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+
+    .sidebar-logo-toggle:hover .sidebar-expand-overlay {
+      opacity: 1;
+    }
+
+    .conversation-title {
+      font-size: 15px;
+      font-weight: 400;
+      color: var(--text-primary);
+      max-width: 200px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-left: 8px;
     }
   }
 }
@@ -1341,17 +1753,34 @@ watch(
 
 .agent-panel-wrapper {
   flex: 0 0 auto;
-  height: calc(100% - 56px);
+  align-self: flex-end;
+  height: 70vh;
   overflow: hidden;
   z-index: 20;
   margin: 28px 8px;
   margin-left: 0;
   background: var(--gray-0);
-  border-radius: 12px;
-  box-shadow: 0 4px 20px var(--shadow-1);
+  border-radius: 16px;
   border: 1px solid var(--gray-150);
   min-width: 0;
   will-change: flex-basis;
+}
+
+.agent-panel-wrapper.is-expanded {
+  align-self: stretch;
+  height: calc(100% - 16px);
+  margin-top: 8px;
+  margin-bottom: 8px;
+}
+
+@media (max-height: 700px) {
+  .agent-panel-wrapper {
+    height: calc(100% - 56px);
+  }
+
+  .agent-panel-wrapper.is-expanded {
+    height: calc(100% - 16px);
+  }
 }
 
 /* Workbench transition animations */
@@ -1373,13 +1802,50 @@ watch(
 }
 
 .chat-examples-input {
-  padding: 32px 0;
+  padding: 24px 0;
   text-align: center;
 
   h1 {
-    font-size: 1.2rem;
+    font-size: 1.4rem;
     color: var(--gray-1000);
     margin: 0;
+  }
+}
+
+.agent-segment-wrapper {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto 18px;
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+
+  :deep(.ant-segmented) {
+    width: auto;
+    max-width: 100%;
+    white-space: nowrap;
+    background: var(--gray-50);
+    border: 1px solid var(--gray-150);
+    border-radius: 10px;
+  }
+
+  :deep(.ant-segmented-group) {
+    width: auto;
+    display: inline-flex;
+  }
+
+  :deep(.ant-segmented-item) {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  :deep(.ant-segmented-item-label) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 
@@ -1455,7 +1921,7 @@ watch(
   max-width: 800px;
   margin: 0 auto;
   flex-grow: 1;
-  padding: 1rem 1.25rem;
+  padding: 1rem 1.5rem;
   display: flex;
   flex-direction: column;
 }
@@ -1463,7 +1929,6 @@ watch(
 .conv-box {
   display: flex;
   flex-direction: column;
-  gap: 4px;
 }
 
 .bottom {
@@ -1472,7 +1937,6 @@ watch(
   width: 100%;
   margin: 0 auto;
   padding: 4px 1rem 0 1rem;
-  background: var(--gray-0);
   z-index: 1000;
 
   .message-input-wrapper {
@@ -1484,6 +1948,8 @@ watch(
       display: flex;
       justify-content: center;
       align-items: center;
+      width: 100%;
+      background: var(--gray-0);
     }
 
     .note {
@@ -1590,12 +2056,40 @@ watch(
 }
 
 @media (max-width: 768px) {
+  .agent-segment-wrapper {
+    margin-bottom: 8px;
+
+    :deep(.ant-segmented-item-label) {
+      font-size: 12px;
+    }
+  }
+
   .chat-header {
     .header__left {
       .text {
         display: none;
       }
     }
+  }
+}
+
+// 智能体选择器的图标对齐
+.agent-segment-wrapper {
+  :deep(.ant-segmented-item-label) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  :deep(.agent-option-label) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  :deep(.agent-option-icon) {
+    flex-shrink: 0;
+    color: var(--gray-600);
   }
 }
 </style>

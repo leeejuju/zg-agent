@@ -10,10 +10,11 @@
 
       <!-- Fixed Status Icon -->
       <span v-if="toolCall.status === 'success' || toolCall.tool_call_result">
-        <CircleCheckBig size="16" class="tool-loader tool-success" />
+        <component v-if="toolIcon" :is="toolIcon" size="16" class="tool-loader tool-success" />
+        <CheckCircle v-else size="16" class="tool-loader tool-success" />
       </span>
       <span v-else-if="toolCall.status === 'error'">
-        <CircleCheckBig size="16" class="tool-loader tool-error" />
+        <XCircle size="16" class="tool-loader tool-error" />
       </span>
       <span v-else>
         <Loader size="16" class="tool-loader rotate tool-loading" />
@@ -93,9 +94,10 @@
 
 <script setup>
 import { ref, computed } from 'vue'
-import { Loader, CircleCheckBig, ChevronsUpDown, ChevronsDownUp } from 'lucide-vue-next'
+import { Loader, ChevronsUpDown, ChevronsDownUp, XCircle, CheckCircle } from 'lucide-vue-next'
 import { useAgentStore } from '@/stores/agent'
 import { storeToRefs } from 'pinia'
+import { getToolCallId, getToolIcon } from './toolRegistry'
 
 const props = defineProps({
   toolCall: {
@@ -122,12 +124,16 @@ const toggleExpand = () => {
 }
 
 // Tool Name Logic
+const toolId = computed(() => getToolCallId(props.toolCall))
+
 const toolName = computed(() => {
-  const toolId = props.toolCall.name || props.toolCall.function?.name
   const toolsList = availableTools.value ? Object.values(availableTools.value) : []
-  const tool = toolsList.find((t) => t.id === toolId)
-  return tool ? tool.name : toolId
+  const tool = toolsList.find((t) => t.id === toolId.value)
+  return tool ? tool.name : toolId.value
 })
+
+// Tool Icon Mapping
+const toolIcon = computed(() => getToolIcon(toolId.value))
 
 // Args Logic
 const formattedArgs = computed(() => {
@@ -141,7 +147,7 @@ const formattedArgs = computed(() => {
     } else if (typeof args === 'object' && args !== null) {
       return JSON.stringify(args, null, 2)
     }
-  } catch (e) {
+  } catch {
     // ignore
   }
   return args
@@ -167,7 +173,7 @@ const parsedResultData = computed(() => {
   if (typeof content === 'string') {
     try {
       return JSON.parse(content)
-    } catch (error) {
+    } catch {
       return content
     }
   }
@@ -242,7 +248,7 @@ const formatResultData = (data) => {
     }
 
     .tool-loader.tool-success {
-      color: var(--color-success-500);
+      color: var(--main-color);
     }
 
     .tool-loader.tool-error {

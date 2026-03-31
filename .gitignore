@@ -32,6 +32,11 @@ cache
 *.bak
 *._*
 
+# test
+.pytest_cache
+.playwright
+.playwright-cli
+
 
 ### IDE
 .vscode
@@ -51,7 +56,7 @@ cache
 *.local.py
 *.local.js
 *.local.yaml
-
+*.local/*
 
 *.pdf
 src/data

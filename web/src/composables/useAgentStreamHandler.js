@@ -56,7 +56,7 @@ const processStreamResponse = async (response, onChunk) => {
   } finally {
     try {
       reader.releaseLock()
-    } catch (e) {
+    } catch {
       // Ignore errors on releasing lock
     }
   }
@@ -67,8 +67,10 @@ export function useAgentStreamHandler({
   processApprovalInStream,
   currentAgentId,
   supportsTodo,
-  supportsFiles
+  supportsFiles,
+  streamSmoother
 }) {
+  const debugPrefix = '[AgentStateDebug]'
   /**
    * Process a single stream chunk based on its status
    * @param {Object} chunk - The parsed JSON chunk
@@ -88,14 +90,19 @@ export function useAgentStreamHandler({
 
       case 'loading':
         if (msg.id) {
-          if (!threadState.onGoingConv.msgChunks[msg.id]) {
-            threadState.onGoingConv.msgChunks[msg.id] = []
+          if (streamSmoother) {
+            streamSmoother.pushChunk(msg, threadId)
+          } else {
+            if (!threadState.onGoingConv.msgChunks[msg.id]) {
+              threadState.onGoingConv.msgChunks[msg.id] = []
+            }
+            threadState.onGoingConv.msgChunks[msg.id].push(msg)
           }
-          threadState.onGoingConv.msgChunks[msg.id].push(msg)
         }
         return false
 
       case 'error':
+        streamSmoother?.flushThread(threadId)
         handleChatError({ message: chunkMessage }, 'stream')
         // Stop the loading indicator
         if (threadState) {
@@ -109,32 +116,66 @@ export function useAgentStreamHandler({
         }
         return true
 
+      case 'ask_user_question_required':
       case 'human_approval_required':
+        streamSmoother?.flushThread(threadId)
+        console.log(`${debugPrefix}[approval_required]`, {
+          threadId,
+          currentAgentId: unref(currentAgentId)
+        })
         // 使用审批 composable 处理审批请求
         return processApprovalInStream(chunk, threadId, unref(currentAgentId))
 
       case 'agent_state':
-        if ((unref(supportsTodo) || unref(supportsFiles)) && chunk.agent_state) {
-          console.log('[AgentState]', {
+        console.log(`${debugPrefix}[agent_state_chunk]`, {
+          threadId,
+          supportsTodo: unref(supportsTodo),
+          supportsFiles: unref(supportsFiles),
+          currentAgentId: unref(currentAgentId),
+          hasAgentState: !!chunk.agent_state,
+          todoCount: Array.isArray(chunk.agent_state?.todos) ? chunk.agent_state.todos.length : 0,
+          uploadCount: Array.isArray(chunk.agent_state?.uploads)
+            ? chunk.agent_state.uploads.length
+            : 0
+        })
+        if (chunk.agent_state) {
+          console.log(`${debugPrefix}[agent_state_apply]`, {
             threadId,
             todos: chunk.agent_state?.todos || [],
-            files: chunk.agent_state?.files || []
+            uploads: chunk.agent_state?.uploads || []
           })
           threadState.agentState = chunk.agent_state
+        } else {
+          console.warn(`${debugPrefix}[agent_state_skip]`, {
+            reason: 'empty_state',
+            supportsTodo: unref(supportsTodo),
+            supportsFiles: unref(supportsFiles),
+            hasAgentState: !!chunk.agent_state,
+            currentAgentId: unref(currentAgentId),
+            threadId
+          })
         }
         return false
 
       case 'finished':
+        streamSmoother?.flushThread(threadId)
         // 先标记流式结束，但保持消息显示直到历史记录加载完成
         if (threadState) {
           threadState.isStreaming = false
+          console.log(`${debugPrefix}[finished]`, {
+            threadId,
+            currentAgentId: unref(currentAgentId),
+            hasThreadAgentState: !!threadState.agentState,
+            supportsTodo: unref(supportsTodo),
+            supportsFiles: unref(supportsFiles)
+          })
           if ((unref(supportsTodo) || unref(supportsFiles)) && threadState.agentState) {
             console.log(
               `[AgentState|Final] ${new Date().toLocaleTimeString()}.${new Date().getMilliseconds()}`,
               {
                 threadId,
                 todos: threadState.agentState?.todos || [],
-                files: threadState.agentState?.files || []
+                uploads: threadState.agentState?.uploads || []
               }
             )
           }
@@ -142,8 +183,13 @@ export function useAgentStreamHandler({
         return true
 
       case 'interrupted':
+        streamSmoother?.flushThread(threadId)
         // 中断状态，刷新消息历史
-        console.warn('[Interrupted] case')
+        console.warn(`${debugPrefix}[interrupted]`, {
+          threadId,
+          message: chunkMessage,
+          currentAgentId: unref(currentAgentId)
+        })
         if (threadState) {
           threadState.isStreaming = false
         }
@@ -164,9 +210,26 @@ export function useAgentStreamHandler({
    * @param {Function} [onChunk] - Optional callback for each chunk (e.g. for logging)
    */
   const handleAgentResponse = async (response, threadId, onChunk = null) => {
+    console.log(`${debugPrefix}[stream_start]`, {
+      threadId,
+      currentAgentId: unref(currentAgentId),
+      supportsTodo: unref(supportsTodo),
+      supportsFiles: unref(supportsFiles)
+    })
     await processStreamResponse(response, (chunk) => {
+      if (chunk?.status && chunk.status !== 'loading') {
+        console.log(`${debugPrefix}[chunk_status]`, {
+          threadId,
+          status: chunk.status,
+          requestId: chunk.request_id
+        })
+      }
       if (onChunk) onChunk(chunk)
       return handleStreamChunk(chunk, threadId)
+    })
+    console.log(`${debugPrefix}[stream_end]`, {
+      threadId,
+      currentAgentId: unref(currentAgentId)
     })
   }
 

@@ -2,22 +2,65 @@ import { reactive } from 'vue'
 import { message } from 'ant-design-vue'
 import { handleChatError } from '@/utils/errorHandler'
 import { agentApi } from '@/apis'
+import { normalizeQuestions, buildLegacyQuestion } from '@/utils/questionUtils'
+
+const extractQuestionPayload = (chunk) => {
+  const interruptInfo = chunk?.interrupt_info || {}
+  const rawQuestions = chunk?.questions || interruptInfo?.questions || []
+  const source = chunk?.source || interruptInfo?.source || 'interrupt'
+  let questions = normalizeQuestions(rawQuestions)
+
+  if (!questions.length) {
+    const legacyQuestion = buildLegacyQuestion(chunk, interruptInfo)
+    if (legacyQuestion) {
+      questions = [legacyQuestion]
+    }
+  }
+
+  return {
+    questions,
+    source
+  }
+}
+
+const parseApprovedDecision = (answer) => {
+  const parseFromValue = (value) => {
+    if (typeof value === 'boolean') return value
+    if (typeof value === 'string') {
+      const normalized = value.trim().toLowerCase()
+      if (normalized === 'approve' || normalized === 'approved' || normalized === 'true')
+        return true
+      if (normalized === 'reject' || normalized === 'rejected' || normalized === 'false')
+        return false
+    }
+    return null
+  }
+
+  const direct = parseFromValue(answer)
+  if (direct !== null) return direct
+
+  if (answer && typeof answer === 'object' && !Array.isArray(answer)) {
+    const values = Object.values(answer)
+    if (values.length === 1) {
+      return parseFromValue(values[0])
+    }
+  }
+
+  return null
+}
 
 export function useApproval({ getThreadState, resetOnGoingConv, fetchThreadMessages }) {
-  // 审批状态
   const approvalState = reactive({
     showModal: false,
-    question: '',
-    operation: '',
-    threadId: null,
-    interruptInfo: null
+    questions: [],
+    status: '',
+    threadId: null
   })
 
-  // 处理审批逻辑
-  const handleApproval = async (approved, currentAgentId, agentConfigId = null) => {
+  const handleApproval = async (answer, currentAgentId, agentConfigId) => {
     const threadId = approvalState.threadId
     if (!threadId) {
-      message.error('无效的审批请求')
+      message.error('无效的提问请求')
       approvalState.showModal = false
       return
     }
@@ -29,94 +72,92 @@ export function useApproval({ getThreadState, resetOnGoingConv, fetchThreadMessa
       return
     }
 
-    // 关闭弹窗
+    if (!agentConfigId) {
+      message.error('缺少智能体配置，请重新选择配置后重试')
+      approvalState.showModal = false
+      return
+    }
+
     approvalState.showModal = false
 
-    // 清理旧的流式控制器（如果存在）
     if (threadState.streamAbortController) {
       threadState.streamAbortController.abort()
       threadState.streamAbortController = null
     }
 
-    // 标记为处理中
     threadState.isStreaming = true
     resetOnGoingConv(threadId)
     threadState.streamAbortController = new AbortController()
 
-    console.log('🔄 [APPROVAL] Starting resume process:', { approved, threadId, currentAgentId })
+    const requestBody = {
+      thread_id: threadId,
+      config: { agent_config_id: agentConfigId }
+    }
+
+    if (approvalState.status === 'human_approval_required') {
+      const approved = parseApprovedDecision(answer)
+      if (approved !== null) {
+        requestBody.approved = approved
+      } else {
+        requestBody.answer = answer
+      }
+    } else {
+      requestBody.answer = answer
+    }
 
     try {
-      // 调用恢复接口
-      const response = await agentApi.resumeAgentChat(
-        currentAgentId,
-        {
-          thread_id: threadId,
-          approved: approved,
-          config: agentConfigId ? { agent_config_id: agentConfigId } : {}
-        },
-        {
-          signal: threadState.streamAbortController?.signal
-        }
-      )
-
-      console.log('🔄 [APPROVAL] Resume API response received')
+      const response = await agentApi.resumeAgentChat(threadId, requestBody, {
+        signal: threadState.streamAbortController?.signal
+      })
 
       if (!response.ok) {
         const errorText = await response.text()
-        console.error('Resume API error:', response.status, errorText)
         throw new Error(`HTTP error! status: ${response.status}, details: ${errorText}`)
       }
 
-      console.log('🔄 [APPROVAL] Resume API successful, returning response for stream processing')
-      return response // 返回响应供调用方处理流式数据
+      return response
     } catch (error) {
-      console.error('❌ [APPROVAL] Resume failed:', error)
       if (error.name !== 'AbortError') {
         handleChatError(error, 'resume')
         message.error(`恢复对话失败: ${error.message || '未知错误'}`)
       }
-      // 重置状态 - 只在错误时重置
       threadState.isStreaming = false
       threadState.streamAbortController = null
-      throw error // 重新抛出错误让调用方处理
+      throw error
     }
-    // 移除 finally 块 - 让组件管理流式状态的生命周期
   }
 
-  // 在流式处理中处理审批请求
   const processApprovalInStream = (chunk, threadId, currentAgentId) => {
-    if (chunk.status !== 'human_approval_required') {
+    if (
+      chunk.status !== 'ask_user_question_required' &&
+      chunk.status !== 'human_approval_required'
+    ) {
       return false
     }
 
-    const { interrupt_info } = chunk
     const threadState = getThreadState(threadId)
-
     if (!threadState) return false
 
-    // 停止显示"处理中"状态，让用户可以看到并操作审批弹窗
+    const payload = extractQuestionPayload(chunk)
+    if (!payload.questions.length) return false
+
     threadState.isStreaming = false
 
-    // 显示审批弹窗
     approvalState.showModal = true
-    approvalState.question = interrupt_info?.question || '是否批准以下操作？'
-    approvalState.operation = interrupt_info?.operation || '未知操作'
+    approvalState.questions = payload.questions
+    approvalState.status = chunk.status || ''
     approvalState.threadId = chunk.thread_id || threadId
-    approvalState.interruptInfo = interrupt_info
 
-    // 刷新消息历史显示已执行的部分
-    fetchThreadMessages({ agentId: currentAgentId, threadId: threadId })
+    fetchThreadMessages({ agentId: currentAgentId, threadId })
 
-    return true // 表示已处理审批请求，应停止流式处理
+    return true
   }
 
-  // 重置审批状态
   const resetApprovalState = () => {
     approvalState.showModal = false
-    approvalState.question = ''
-    approvalState.operation = ''
+    approvalState.questions = []
+    approvalState.status = ''
     approvalState.threadId = null
-    approvalState.interruptInfo = null
   }
 
   return {

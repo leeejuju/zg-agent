@@ -2,38 +2,10 @@
   <div class="file-table-container">
     <div class="panel-header">
       <div class="upload-btn-group">
-        <a-dropdown trigger="click">
-          <a-button type="primary" size="small" class="upload-btn">
-            <FileUp size="14" style="margin-left: 4px" />
-            上传
-            <ChevronDown size="14" style="margin-left: 4px" />
-          </a-button>
-          <template #overlay>
-            <a-menu>
-              <a-menu-item
-                key="upload-file"
-                @click="showAddFilesModal({ isFolder: false })"
-                :icon="h(FileUp, { size: 16 })"
-              >
-                上传文件
-              </a-menu-item>
-              <a-menu-item
-                key="upload-folder"
-                @click="showAddFilesModal({ isFolder: true })"
-                :icon="h(FolderUp, { size: 16 })"
-              >
-                上传文件夹
-              </a-menu-item>
-              <a-menu-item
-                key="upload-url"
-                @click="showAddFilesModal({ mode: 'url' })"
-                :icon="h(Link, { size: 16 })"
-              >
-                解析 URL
-              </a-menu-item>
-            </a-menu>
-          </template>
-        </a-dropdown>
+        <a-button type="primary" size="small" class="upload-btn" @click="showAddFilesModal()">
+          <FileUp size="14" />
+          上传
+        </a-button>
 
         <a-button
           class="panel-action-btn"
@@ -189,7 +161,14 @@
         <a-button key="submit" type="primary" @click="handleIndexConfigConfirm">确定</a-button>
       </template>
       <div class="index-params">
-        <ChunkParamsConfig :temp-chunk-params="indexParams" :show-qa-split="true" />
+        <ChunkParamsConfig
+          :temp-chunk-params="indexParams"
+          :show-qa-split="true"
+          :show-chunk-size-overlap="!isLightRAG"
+          :show-preset="true"
+          :allow-preset-follow-default="true"
+          :database-preset-id="store.database?.additional_params?.chunk_preset_id || 'general'"
+        />
       </div>
     </a-modal>
 
@@ -418,10 +397,9 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, h } from 'vue'
+import { ref, computed, h } from 'vue'
 import { useDatabaseStore } from '@/stores/database'
 import { message, Modal } from 'ant-design-vue'
-import { useUserStore } from '@/stores/user'
 import { documentApi } from '@/apis/knowledge_api'
 import {
   CheckCircleFilled,
@@ -441,20 +419,14 @@ import {
   FolderPlus,
   CheckSquare,
   FileText,
-  FileCheck,
-  Plus,
   Database,
   FileUp,
-  FolderUp,
   Search,
   Filter,
-  ArrowUpDown,
-  ChevronDown,
-  Link
+  ArrowUpDown
 } from 'lucide-vue-next'
 
 const store = useDatabaseStore()
-const userStore = useUserStore()
 
 const sortField = ref('filename')
 const sortOptions = [
@@ -509,7 +481,6 @@ const lock = computed(() => store.state.lock)
 const batchDeleting = computed(() => store.state.batchDeleting)
 const batchParsing = computed(() => store.state.chunkLoading)
 const batchIndexing = computed(() => store.state.chunkLoading)
-const autoRefresh = computed(() => store.state.autoRefresh)
 const selectedRowKeys = computed({
   get: () => store.selectedRowKeys,
   set: (keys) => (store.selectedRowKeys = keys)
@@ -684,7 +655,7 @@ const customRow = (record) => {
           onOk: async () => {
             try {
               await store.moveFile(file_id, record.file_id)
-            } catch (error) {
+            } catch {
               // error handled in store
             }
           }
@@ -704,8 +675,25 @@ const indexConfigModalTitle = ref('入库参数配置')
 const indexParams = ref({
   chunk_size: 1000,
   chunk_overlap: 200,
-  qa_separator: ''
+  qa_separator: '',
+  chunk_preset_id: ''
 })
+const buildIndexParamsPayload = () => {
+  const payload = {}
+  if (indexParams.value.chunk_preset_id) {
+    payload.chunk_preset_id = indexParams.value.chunk_preset_id
+  }
+
+  if (isLightRAG.value) {
+    payload.qa_separator = indexParams.value.qa_separator || ''
+    return payload
+  }
+
+  return {
+    ...indexParams.value,
+    ...payload
+  }
+}
 const currentIndexFileIds = ref([])
 const isBatchIndexOperation = ref(false)
 
@@ -1003,10 +991,6 @@ const handleRefresh = () => {
   store.getDatabaseInfo(undefined, true) // Skip query params for manual refresh
 }
 
-const toggleAutoRefresh = () => {
-  store.toggleAutoRefresh()
-}
-
 const toggleRightPanel = () => {
   console.log(props.rightPanelVisible)
   emit('toggleRightPanel')
@@ -1046,7 +1030,7 @@ const handleDeleteFolder = (record) => {
       try {
         await store.deleteFile(record.file_id)
         message.success('删除成功')
-      } catch (error) {
+      } catch {
         // Error handled in store but we can add extra handling if needed
       }
     }
@@ -1085,12 +1069,6 @@ const handleBatchIndex = async () => {
 
   if (validKeys.length === 0) {
     message.warning('没有可入库的文件')
-    return
-  }
-
-  if (isLightRAG.value) {
-    await store.indexFiles(validKeys)
-    selectedRowKeys.value = []
     return
   }
 
@@ -1170,27 +1148,32 @@ const handleParseFile = async (record) => {
   await store.parseFiles([record.file_id])
 }
 
-const handleIndexFile = async (record) => {
-  closePopover(record.file_id)
-  if (isLightRAG.value) {
-    await store.indexFiles([record.file_id])
-    return
+const defaultIndexParams = {
+  chunk_size: 1000,
+  chunk_overlap: 200,
+  qa_separator: '',
+  chunk_preset_id: ''
+}
+
+const loadRecordProcessingParams = async (record) => {
+  if (record?.processing_params) {
+    return record.processing_params
   }
 
-  // 打开参数配置弹窗
+  const detail = await documentApi.getDocumentInfo(store.databaseId, record.file_id)
+  return detail?.processing_params || null
+}
+
+const handleIndexFile = async (record) => {
+  closePopover(record.file_id)
   currentIndexFileIds.value = [record.file_id]
   isBatchIndexOperation.value = false
   indexConfigModalTitle.value = '入库参数配置'
 
-  if (record?.processing_params) {
-    Object.assign(indexParams.value, record.processing_params)
-  } else {
-    // Reset to defaults if no existing params
-    Object.assign(indexParams.value, {
-      chunk_size: 1000,
-      chunk_overlap: 200,
-      qa_separator: ''
-    })
+  Object.assign(indexParams.value, defaultIndexParams)
+  const processingParams = await loadRecordProcessingParams(record)
+  if (processingParams) {
+    Object.assign(indexParams.value, processingParams)
   }
 
   indexConfigModalVisible.value = true
@@ -1202,11 +1185,12 @@ const handleReindexFile = async (record) => {
   isBatchIndexOperation.value = false
   indexConfigModalTitle.value = '重新入库参数配置'
 
-  if (record?.processing_params) {
-    Object.assign(indexParams.value, record.processing_params)
+  Object.assign(indexParams.value, defaultIndexParams)
+  const processingParams = await loadRecordProcessingParams(record)
+  if (processingParams) {
+    Object.assign(indexParams.value, processingParams)
   }
 
-  // 显示参数配置模态框
   indexConfigModalVisible.value = true
 }
 
@@ -1214,7 +1198,7 @@ const handleReindexFile = async (record) => {
 const handleIndexConfigConfirm = async () => {
   try {
     // 调用 indexFiles 接口 (支持 params)
-    const result = await store.indexFiles(currentIndexFileIds.value, indexParams.value)
+    const result = await store.indexFiles(currentIndexFileIds.value, buildIndexParamsPayload())
     if (result) {
       currentIndexFileIds.value = []
       // 清空选择
@@ -1228,7 +1212,8 @@ const handleIndexConfigConfirm = async () => {
       Object.assign(indexParams.value, {
         chunk_size: 1000,
         chunk_overlap: 200,
-        qa_separator: ''
+        qa_separator: '',
+        chunk_preset_id: ''
       })
     } else {
       // message.error(`入库失败: ${result.message}`); // store already shows message
@@ -1246,16 +1231,11 @@ const handleIndexConfigCancel = () => {
   currentIndexFileIds.value = []
   isBatchIndexOperation.value = false
   // 重置参数为默认值
-  Object.assign(indexParams.value, {
-    chunk_size: 1000,
-    chunk_overlap: 200,
-    qa_separator: ''
-  })
+  Object.assign(indexParams.value, defaultIndexParams)
 }
 
 // 导入工具函数
 import { getFileIcon, getFileIconColor, formatRelativeTime } from '@/utils/file_utils'
-import { parseToShanghai } from '@/utils/time'
 import ChunkParamsConfig from '@/components/ChunkParamsConfig.vue'
 </script>
 
@@ -1528,6 +1508,7 @@ import ChunkParamsConfig from '@/components/ChunkParamsConfig.vue'
     height: 28px;
     font-size: 13px;
     display: flex;
+    padding: 0 12px;
     align-items: center;
     justify-content: center;
     gap: 4px;
