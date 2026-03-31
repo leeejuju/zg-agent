@@ -5,11 +5,11 @@ from pathlib import Path
 import yaml
 from fastapi import APIRouter, Body, Depends, HTTPException
 
-from src.storage.postgres.models_business import User
+from yuxi.storage.postgres.models_business import User
 from server.utils.auth_middleware import get_admin_user
-from src import config
-from src.models.chat import test_chat_model_status, test_all_chat_models_status
-from src.utils.logging_config import logger
+from yuxi import config
+from yuxi.models.chat import test_chat_model_status, test_all_chat_models_status
+from yuxi.utils.logging_config import logger
 
 system = APIRouter(prefix="/system", tags=["system"])
 
@@ -59,7 +59,7 @@ async def get_system_logs(levels: str | None = None, current_user: User = Depend
         levels: 可选的日志级别过滤，多个级别用逗号分隔，如 "INFO,ERROR,DEBUG,WARNING"
     """
     try:
-        from src.utils.logging_config import LOG_FILE
+        from yuxi.utils.logging_config import LOG_FILE
 
         # 解析日志级别过滤条件
         level_filter = None
@@ -102,13 +102,13 @@ async def load_info_config():
     """加载信息配置文件"""
     try:
         # 配置文件路径
-        brand_file_path = os.environ.get("ZG_BRAND_FILE_PATH", "src/config/static/info.local.yaml")
+        brand_file_path = os.environ.get("YUXI_BRAND_FILE_PATH", "package/yuxi/config/static/info.local.yaml")
         config_path = Path(brand_file_path)
 
         # 检查文件是否存在
         if not config_path.exists():
             logger.debug(f"The config file {config_path} does not exist, using default config")
-            config_path = Path("src/config/static/info.template.yaml")
+            config_path = Path("package/yuxi/config/static/info.template.yaml")
 
         # 异步读取配置文件
         async with aiofiles.open(config_path, encoding="utf-8") as file:
@@ -149,34 +149,17 @@ async def reload_info_config(current_user: User = Depends(get_admin_user)):
 # =============================================================================
 
 
-@system.get("/ocr/stats")
-async def get_ocr_stats(current_user: User = Depends(get_admin_user)):
-    """
-    获取OCR服务使用统计信息
-    返回各个OCR服务的处理统计和性能指标
-    """
-    try:
-        from src.plugins._ocr import get_ocr_stats
-
-        stats = get_ocr_stats()
-
-        return {"status": "success", "stats": stats, "message": "OCR统计信息获取成功"}
-    except Exception as e:
-        logger.error(f"获取OCR统计信息失败: {str(e)}")
-        return {"status": "error", "stats": {}, "message": f"获取OCR统计信息失败: {str(e)}"}
-
-
 @system.get("/ocr/health")
 async def check_ocr_services_health(current_user: User = Depends(get_admin_user)):
     """
     检查所有OCR服务的健康状态
     返回各个OCR服务的可用性信息
     """
-    from src.plugins.document_processor_factory import DocumentProcessorFactory
+    from yuxi.plugins.parser.factory import DocumentProcessorFactory
 
     try:
         # 使用统一的健康检查接口
-        health_status = DocumentProcessorFactory.check_all_health()
+        health_status = await DocumentProcessorFactory.check_all_health_async()
 
         # 转换为旧格式以保持API兼容性
         formatted_status = {}

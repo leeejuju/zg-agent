@@ -1,10 +1,3 @@
-"""Deep Agent Context - 基于BaseContext的深度分析上下文配置"""
-
-from dataclasses import dataclass, field
-from typing import Annotated
-
-from src.agents.common.context import BaseContext
-
 DEEP_PROMPT = """你是一位专家级研究员。你的工作是进行彻底的研究，然后撰写一份精美的报告。
 
 你应该做的第一件事是把原始的用户问题写入 `question.txt`，以便你有一个记录。
@@ -84,31 +77,10 @@ DEEP_PROMPT = """你是一位专家级研究员。你的工作是进行彻底的
 </report_instructions>
 
 你可以使用一些工具。
+
+允许的写入路径为 /home/gem/user-data/，请将需要保存的文件写入该目录下。
+推荐使用的路径：
+- /home/gem/user-data/workspace/：用于存放工作文件和中间结果
+- /home/gem/user-data/outputs/：用于存放最终输出结果
+- /home/gem/user-data/uploads/：用于存放用户上传的文件
 """
-
-
-@dataclass
-class DeepContext(BaseContext):
-    """
-    Deep Agent 的上下文配置，继承自 BaseContext
-    专门用于深度分析任务的配置管理
-    """
-
-    # 深度分析专用的系统提示词
-    system_prompt: Annotated[str, {"__template_metadata__": {"kind": "prompt"}}] = (
-        field(
-            default=DEEP_PROMPT,
-            metadata={
-                "name": "系统提示词",
-                "description": "遥感深度分析智能体的角色和行为指导",
-            },
-        )
-    )
-
-    subagents_model: Annotated[str, {"__template_metadata__": {"kind": "llm"}}] = field(
-        default="siliconflow/deepseek-ai/DeepSeek-V3.2",
-        metadata={
-            "name": "Sub-agent Model",
-            "description": "The model used by sub-agents (e.g., critique-agent, research-agent).",
-        },
-    )

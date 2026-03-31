@@ -16,9 +16,8 @@ from typing import Any, cast
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from src.storage.postgres.models_business import MCPServer
-from src.utils import logger
+from yuxi.storage.postgres.models_business import MCPServer
+from yuxi.utils import logger
 
 # =============================================================================
 # === Global Cache & State ===
@@ -35,6 +34,7 @@ _mcp_tools_stats: dict[str, dict[str, int]] = {}
 
 # MCP Server configurations (Runtime cache, loaded from DB)
 MCP_SERVERS: dict[str, dict[str, Any]] = {}
+_UNSET = object()
 
 # Default MCP Server configurations (Imported to DB on first run)
 _DEFAULT_MCP_SERVERS = {
@@ -53,14 +53,21 @@ _DEFAULT_MCP_SERVERS = {
         "icon": "📊",
         "tags": ["内置", "图表"],
     },
-    "PaddleRS-seg-MCP": {
-        "url": "http://172.18.0.207:8002/sse",
-        "transport": "sse",
-        "description": "PaddleRS image segmentation tool",
-        "icon": "💫",
-        "tags": ["遥感分割", "遥感提取", "遥感地物识别、分割"],
-    },
 }
+
+_SYNCED_MCP_FIELDS = (
+    "description",
+    "transport",
+    "url",
+    "command",
+    "args",
+    "env",
+    "headers",
+    "timeout",
+    "sse_read_timeout",
+    "tags",
+    "icon",
+)
 
 # =============================================================================
 # === Core Logic (Moved from agents/common/mcp.py) ===
@@ -72,13 +79,11 @@ async def load_mcp_servers_from_db() -> None:
     global MCP_SERVERS
 
     # Delayed import to avoid circular references
-    from src.storage.postgres.manager import pg_manager
+    from yuxi.storage.postgres.manager import pg_manager
 
     try:
         async with pg_manager.get_async_session_context() as session:
-            result = await session.execute(
-                select(MCPServer).filter(MCPServer.enabled == 1)
-            )
+            result = await session.execute(select(MCPServer).filter(MCPServer.enabled == 1))
             servers = result.scalars().all()
 
             async with _mcp_lock:
@@ -86,9 +91,7 @@ async def load_mcp_servers_from_db() -> None:
                 for server in servers:
                     MCP_SERVERS[server.name] = server.to_mcp_config()
 
-            logger.info(
-                f"Loaded {len(MCP_SERVERS)} MCP servers from database: {list(MCP_SERVERS.keys())}"
-            )
+            logger.info(f"Loaded {len(MCP_SERVERS)} MCP servers from database: {list(MCP_SERVERS.keys())}")
     except Exception as e:
         logger.error(f"Failed to load MCP servers from database: {e}")
 
@@ -122,7 +125,7 @@ async def init_mcp_servers() -> None:
     Also ensures all built-in MCP servers are present in the database.
     """
     # Delayed import to avoid circular references
-    from src.storage.postgres.manager import pg_manager
+    from yuxi.storage.postgres.manager import pg_manager
 
     try:
         async with pg_manager.get_async_session_context() as session:
@@ -132,9 +135,7 @@ async def init_mcp_servers() -> None:
 
             if count == 0:
                 # Database is empty, import default configurations
-                logger.info(
-                    "No MCP servers in database, importing default configurations..."
-                )
+                logger.info("No MCP servers in database, importing default configurations...")
                 for name, config in _DEFAULT_MCP_SERVERS.items():
                     server = MCPServer(
                         name=name,
@@ -143,26 +144,23 @@ async def init_mcp_servers() -> None:
                         url=config.get("url"),
                         command=config.get("command"),
                         args=config.get("args"),
+                        env=config.get("env"),
                         headers=config.get("headers"),
                         timeout=config.get("timeout"),
                         sse_read_timeout=config.get("sse_read_timeout"),
                         tags=config.get("tags"),
                         icon=config.get("icon"),
-                        enabled=1,
+                        enabled=0,
                         created_by="system",
                         updated_by="system",
                     )
                     session.add(server)
                 await session.commit()
-                logger.info(
-                    f"Imported {len(_DEFAULT_MCP_SERVERS)} default MCP servers to database"
-                )
+                logger.info(f"Imported {len(_DEFAULT_MCP_SERVERS)} default MCP servers to database")
             else:
                 # Ensure all built-in MCP servers exist in database
                 for name, config in _DEFAULT_MCP_SERVERS.items():
-                    result = await session.execute(
-                        select(MCPServer).filter(MCPServer.name == name)
-                    )
+                    result = await session.execute(select(MCPServer).filter(MCPServer.name == name))
                     existing = result.scalar_one_or_none()
                     if not existing:
                         server = MCPServer(
@@ -172,28 +170,38 @@ async def init_mcp_servers() -> None:
                             url=config.get("url"),
                             command=config.get("command"),
                             args=config.get("args"),
+                            env=config.get("env"),
                             headers=config.get("headers"),
                             timeout=config.get("timeout"),
                             sse_read_timeout=config.get("sse_read_timeout"),
                             tags=config.get("tags"),
                             icon=config.get("icon"),
-                            enabled=1,
+                            enabled=0,
                             created_by="system",
                             updated_by="system",
                         )
                         session.add(server)
                         logger.info(f"Added built-in MCP server '{name}' to database")
+                    else:
+                        changed = False
+                        for field in _SYNCED_MCP_FIELDS:
+                            next_value = config.get(field)
+                            if getattr(existing, field) != next_value:
+                                setattr(existing, field, next_value)
+                                changed = True
+                        if changed:
+                            existing.updated_by = "system"
                 # Commit if any new servers were added (check session state)
                 if session.new:
+                    await session.commit()
+                elif session.dirty:
                     await session.commit()
 
         # Load configurations from database to cache
         await load_mcp_servers_from_db()
 
     except Exception as e:
-        logger.error(
-            f"Failed to initialize MCP servers: {e}, traceback: {traceback.format_exc()}"
-        )
+        logger.error(f"Failed to initialize MCP servers: {e}, traceback: {traceback.format_exc()}")
 
 
 async def get_mcp_client(
@@ -201,12 +209,8 @@ async def get_mcp_client(
 ) -> MultiServerMCPClient | None:
     """Initializes an MCP client with the given server configurations."""
     try:
-        client = MultiServerMCPClient(
-            server_configs
-        )  # pyright: ignore[reportArgumentType]
-        logger.info(
-            f"Initialized MCP client with servers: {list(server_configs.keys())}"
-        )
+        client = MultiServerMCPClient(server_configs)  # pyright: ignore[reportArgumentType]
+        logger.info(f"Initialized MCP client with servers: {list(server_configs.keys())}")
         return client
     except Exception as e:
         logger.error("Failed to initialize MCP client: {}", e)
@@ -260,15 +264,11 @@ async def get_mcp_tools(
     else:
         # Need to fetch from server
         try:
-            assert (
-                server_name in mcp_servers
-            ), f"Server {server_name} not found in ({list(mcp_servers.keys())})"
+            assert server_name in mcp_servers, f"Server {server_name} not found in ({list(mcp_servers.keys())})"
 
             # Extract connection config
             server_config = mcp_servers[server_name]
-            client_config = {
-                k: v for k, v in server_config.items() if k not in ("disabled_tools",)
-            }
+            client_config = {k: v for k, v in server_config.items() if k not in ("disabled_tools",)}
 
             client = await get_mcp_client({server_name: client_config})
             if client is None:
@@ -299,16 +299,8 @@ async def get_mcp_tools(
                 # Update Stats
                 # Stats should reflect the GLOBAL configuration state
                 # (How many are disabled in the stored config, not the transient arg)
-                global_config_disabled = (
-                    mcp_servers.get(server_name, {}).get("disabled_tools") or []
-                )
-                enabled_count = len(
-                    [
-                        t
-                        for t in all_processed_tools
-                        if t.name not in global_config_disabled
-                    ]
-                )
+                global_config_disabled = mcp_servers.get(server_name, {}).get("disabled_tools") or []
+                enabled_count = len([t for t in all_processed_tools if t.name not in global_config_disabled])
 
                 _mcp_tools_stats[server_name] = {
                     "total": len(all_processed_tools),
@@ -316,14 +308,10 @@ async def get_mcp_tools(
                     "disabled": len(all_processed_tools) - enabled_count,
                 }
 
-                logger.info(
-                    f"Refreshed MCP tools cache for '{server_name}': {len(all_processed_tools)} tools loaded."
-                )
+                logger.info(f"Refreshed MCP tools cache for '{server_name}': {len(all_processed_tools)} tools loaded.")
 
         except AssertionError as e:
-            logger.warning(
-                f"[assert] Failed to load tools from MCP server '{server_name}': {e}"
-            )
+            logger.warning(f"[assert] Failed to load tools from MCP server '{server_name}': {e}")
             return []
         except Exception as e:
             logger.error(
@@ -333,9 +321,7 @@ async def get_mcp_tools(
 
     # 3. Filtering (Apply to Return Value Only)
     if disabled_tools:
-        filtered_tools = [
-            t for t in all_processed_tools if t.name not in disabled_tools
-        ]
+        filtered_tools = [t for t in all_processed_tools if t.name not in disabled_tools]
         logger.debug(
             f"Returning {len(filtered_tools)}/{len(all_processed_tools)} tools for '{server_name}' "
             f"(filtered {len(disabled_tools)} by argument)"
@@ -409,6 +395,7 @@ async def create_mcp_server(
     url: str = None,
     command: str = None,
     args: list = None,
+    env: dict = None,
     description: str = None,
     headers: dict = None,
     timeout: int = None,
@@ -430,6 +417,7 @@ async def create_mcp_server(
         url=url,
         command=command,
         args=args,
+        env=env,
         headers=headers,
         timeout=timeout,
         sse_read_timeout=sse_read_timeout,
@@ -458,6 +446,7 @@ async def update_mcp_server(
     url: str = None,
     command: str = None,
     args: list = None,
+    env: Any = _UNSET,
     headers: dict = None,
     timeout: int = None,
     sse_read_timeout: int = None,
@@ -480,6 +469,8 @@ async def update_mcp_server(
         server.command = command
     if args is not None:
         server.args = args
+    if env is not _UNSET:
+        server.env = env
     if headers is not None:
         server.headers = headers
     if timeout is not None:
@@ -525,15 +516,15 @@ async def delete_mcp_server(db: AsyncSession, name: str) -> bool:
 # =============================================================================
 
 
-async def toggle_server_enabled(
-    db: AsyncSession, name: str, updated_by: str = None
+async def set_server_enabled(
+    db: AsyncSession, name: str, enabled: bool, updated_by: str = None
 ) -> tuple[bool, MCPServer]:
-    """Toggle server enabled status."""
+    """Set server enabled status."""
     server = await get_mcp_server(db, name)
     if not server:
         raise ValueError(f"Server '{name}' does not exist")
 
-    server.enabled = 0 if server.enabled else 1
+    server.enabled = 1 if enabled else 0
     if updated_by is not None:
         server.updated_by = updated_by
     await db.commit()
@@ -543,7 +534,7 @@ async def toggle_server_enabled(
     server_config = server.to_mcp_config() if is_enabled else None
     await sync_mcp_server_to_cache(name, server_config)
 
-    logger.info(f"Toggled MCP server '{name}' enabled={is_enabled}")
+    logger.info(f"Set MCP server '{name}' enabled={is_enabled}")
     return is_enabled, server
 
 
@@ -585,9 +576,7 @@ async def toggle_tool_enabled(
     # Clear tool cache (re-filtered on next fetch)
     clear_mcp_server_tools_cache(server_name)
 
-    logger.info(
-        f"Toggled tool '{tool_name}' for server '{server_name}' enabled={enabled}"
-    )
+    logger.info(f"Toggled tool '{tool_name}' for server '{server_name}' enabled={enabled}")
     return enabled, server
 
 
@@ -657,6 +646,4 @@ async def get_all_mcp_tools(server_name: str) -> list:
         return []
 
     # Get all tools (no filtering, force refresh, no cache update)
-    return await get_mcp_tools(
-        server_name, disabled_tools=[], cache=False, force_refresh=True
-    )
+    return await get_mcp_tools(server_name, disabled_tools=[], cache=False, force_refresh=True)
