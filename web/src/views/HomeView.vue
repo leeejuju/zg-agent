@@ -100,8 +100,6 @@
         </div>
       </div>
 
-      <ProjectOverview />
-
       <footer class="footer">
         <div class="footer-content">
           <p class="copyright">{{ infoStore.footer?.copyright || '© 2025 All rights reserved' }}</p>
@@ -121,7 +119,6 @@ import { useThemeStore } from '@/stores/theme'
 import { healthApi } from '@/apis/system_api'
 import { Result, Button } from 'ant-design-vue'
 import UserInfoComponent from '@/components/UserInfoComponent.vue'
-import ProjectOverview from '@/components/ProjectOverview.vue'
 import {
   BookText,
   Bug,

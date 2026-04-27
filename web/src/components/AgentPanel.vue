@@ -2,70 +2,54 @@
   <div ref="panelRef" class="agent-panel" :class="{ resizing: isResizing }">
     <!-- 拖拽手柄 -->
     <div class="resize-handle" @pointerdown="startResize"></div>
-    <div class="panel-header">
-      <div class="panel-title">
-        <FolderCode :size="20" class="header-icon" />
-        <span><strong>状态工作台</strong></span>
+    <div class="panel-header" :class="{ 'is-compact': isCompactHeader }">
+      <div class="panel-header-main">
+        <div class="panel-title">
+          <span><strong>文件系统</strong></span>
+        </div>
+        <div class="window-actions">
+          <button
+            class="header-action-btn"
+            :title="isExpanded ? '恢复高度' : '向上展开'"
+            @click="emit('toggle-expand')"
+          >
+            <component :is="isExpanded ? ChevronsDownUp : ChevronsUpDown" :size="15" />
+          </button>
+          <button class="close-btn" @click="$emit('close')">
+            <X :size="18" />
+          </button>
+        </div>
       </div>
-      <div class="header-actions">
-        <button class="close-btn" @click="$emit('close')">
-          <X :size="18" />
-        </button>
-      </div>
-    </div>
-
-    <div class="tabs">
-      <button class="tab" :class="{ active: activeTab === 'files' }" @click="activeTab = 'files'">
-        文件系统
-      </button>
-      <button
-        v-if="supportsTodo"
-        class="tab"
-        :class="{ active: activeTab === 'todos' }"
-        @click="activeTab = 'todos'"
-      >
-        任务 ({{ completedCount }}/{{ todos.length }})
-      </button>
-      <div class="tab-actions">
+      <div class="file-toolbar">
         <button
-          class="tab-action-btn"
-          :title="isExpanded ? '恢复高度' : '向上展开'"
-          @click="emit('toggle-expand')"
+          class="header-action-btn"
+          title="新建文件夹"
+          :disabled="!threadId"
+          @click="openCreateDirectoryModal"
         >
-          <component :is="isExpanded ? ChevronsDownUp : ChevronsUpDown" :size="15" />
+          <FolderPlus :size="15" />
         </button>
-        <button class="tab-action-btn" title="刷新" @click="emitRefresh">
+        <button
+          class="header-action-btn"
+          title="上传文件"
+          :disabled="!threadId"
+          @click="openUploadFilePicker"
+        >
+          <Upload :size="15" />
+        </button>
+        <button class="header-action-btn" title="刷新" @click="emitRefresh">
           <RefreshCw :size="15" />
         </button>
       </div>
     </div>
+    <input
+      ref="uploadInputRef"
+      class="hidden-file-input"
+      type="file"
+      @change="handleUploadInputChange"
+    />
     <div class="tab-content">
-      <!-- Todo Display -->
-      <div v-if="activeTab === 'todos'" class="todo-display">
-        <div v-if="!todos.length" class="empty">暂无任务</div>
-        <div v-else class="todo-list" ref="todoListRef">
-          <div v-for="(todo, index) in todos" :key="index" class="todo-item">
-            <div class="todo-status">
-              <CheckCircleOutlined v-if="todo.status === 'completed'" class="icon completed" />
-              <SyncOutlined
-                v-else-if="todo.status === 'in_progress'"
-                class="icon in-progress"
-                spin
-              />
-              <ClockCircleOutlined v-else-if="todo.status === 'pending'" class="icon pending" />
-              <CloseCircleOutlined v-else-if="todo.status === 'cancelled'" class="icon cancelled" />
-              <QuestionCircleOutlined v-else class="icon unknown" />
-            </div>
-            <a-tooltip v-if="overflowedIds.has(index)" placement="topLeft" :title="todo.content">
-              <span class="todo-text">{{ todo.content }}</span>
-            </a-tooltip>
-            <span v-else class="todo-text">{{ todo.content }}</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Files Display -->
-      <div v-if="activeTab === 'files'" class="files-display">
+      <div class="files-display">
         <div v-if="!threadId" class="empty">创建对话后可查看工作区</div>
         <div v-else-if="loadingFiles" class="empty">正在加载文件系统...</div>
         <div v-else-if="filesystemError" class="empty error-state">
@@ -90,13 +74,22 @@
                   </div>
                 </template>
                 <template #actions="{ node }">
-                  <div v-if="node.isLeaf" class="node-actions-container">
+                  <div class="node-actions-container">
                     <button
+                      v-if="node.isLeaf"
                       class="tree-action-btn tree-download-btn"
                       @click.stop="downloadFile(node.fileData)"
                       title="下载文件"
                     >
                       <Download :size="14" />
+                    </button>
+                    <button
+                      class="tree-action-btn tree-delete-btn"
+                      :disabled="deletingPaths.has(node.key)"
+                      @click.stop="confirmDeleteNode(node)"
+                      :title="node.isLeaf ? '删除文件' : '删除文件夹'"
+                    >
+                      <Trash2 :size="14" />
                     </button>
                   </div>
                 </template>
@@ -105,100 +98,19 @@
           </div>
 
           <div v-if="useInlinePreview" class="inline-preview-pane">
-            <div v-if="currentFile" class="inline-preview-shell">
-              <div class="inline-preview-header">
-                <div class="file-title">
-                  <component
-                    :is="getFileIcon(currentFilePath)"
-                    :style="{ color: getFileIconColor(currentFilePath), fontSize: '18px' }"
-                  />
-                  <span class="file-path-title">{{ currentFilePath }}</span>
-                </div>
-                <div class="modal-actions">
-                  <div v-if="isHtmlFile" class="preview-mode-switch">
-                    <button
-                      class="preview-mode-btn"
-                      :class="{ active: htmlPreviewMode === 'render' }"
-                      @click="htmlPreviewMode = 'render'"
-                      title="预览"
-                    >
-                      <Globe :size="16" />
-                    </button>
-                    <button
-                      class="preview-mode-btn"
-                      :class="{ active: htmlPreviewMode === 'source' }"
-                      @click="htmlPreviewMode = 'source'"
-                      title="源码"
-                    >
-                      <Code2 :size="16" />
-                    </button>
-                  </div>
-                  <button class="modal-action-btn" @click="downloadFile(currentFile)" title="下载">
-                    <Download :size="18" />
-                  </button>
-                  <button class="modal-action-btn" @click="openFullscreenPreview" title="全屏预览">
-                    <Maximize2 :size="18" />
-                  </button>
-                  <button class="modal-action-btn" @click="closePreview" title="关闭预览">
-                    <X :size="18" />
-                  </button>
-                </div>
-              </div>
-              <div class="file-content inline-file-content">
-                <template v-if="currentFile?.previewType === 'image' && currentFile?.previewUrl">
-                  <div class="image-preview-wrapper">
-                    <img
-                      :src="currentFile.previewUrl"
-                      :alt="currentFilePath"
-                      class="image-preview"
-                    />
-                  </div>
-                </template>
-                <template v-else-if="currentFile?.previewType === 'pdf' && currentFile?.previewUrl">
-                  <iframe
-                    :src="currentFile.previewUrl"
-                    class="pdf-preview"
-                    :title="currentFilePath"
-                  />
-                </template>
-                <template v-else-if="isHtmlFile && htmlPreviewMode === 'render'">
-                  <iframe
-                    class="html-preview"
-                    :srcdoc="formatContent(currentFile?.content)"
-                    :title="currentFilePath"
-                    sandbox=""
-                  />
-                </template>
-                <template v-else-if="isMarkdown">
-                  <MdPreview
-                    class="flat-md-preview"
-                    :modelValue="formatContent(currentFile?.content)"
-                    :theme="theme"
-                    previewTheme="github"
-                  />
-                </template>
-                <template v-else-if="currentFile?.supported === false">
-                  <div class="unsupported-preview">
-                    {{ currentFile?.message || '当前文件暂不支持预览，请下载后查看' }}
-                  </div>
-                </template>
-                <template v-else>
-                  <pre v-if="Array.isArray(currentFile?.content)">{{
-                    formatContent(currentFile.content)
-                  }}</pre>
-                  <pre
-                    v-else-if="isCodePreview && typeof currentFile?.content === 'string'"
-                    :class="['file-content-pre', 'code-highlight', codeThemeClass]"
-                  ><code class="hljs" v-html="highlightedCodeContent"></code></pre>
-                  <pre
-                    v-else-if="typeof currentFile?.content === 'string'"
-                    class="file-content-pre"
-                    >{{ currentFile.content }}</pre
-                  >
-                  <pre v-else>{{ JSON.stringify(currentFile, null, 2) }}</pre>
-                </template>
-              </div>
-            </div>
+            <AgentFilePreview
+              v-if="currentFile"
+              containerClass="inline-preview-shell"
+              contentClass="inline-file-content"
+              :file="currentFile"
+              :filePath="currentFilePath"
+              :fullHeight="true"
+              :showClose="true"
+              :showDownload="true"
+              :showFullscreen="true"
+              @download="downloadFile"
+              @close="closePreview"
+            />
             <div v-else class="inline-preview-empty">
               <div class="inline-preview-empty-title">选择文件后可在此预览</div>
               <div class="inline-preview-empty-desc">
@@ -217,217 +129,62 @@
       :bodyStyle="{ maxHeight: '90vh', overflow: 'auto' }"
       :footer="null"
       :closable="false"
+      wrapClassName="agent-file-preview-modal"
       @cancel="closePreview"
     >
-      <template #title>
-        <div class="modal-header-title">
-          <div class="file-title">
-            <component
-              :is="getFileIcon(currentFilePath)"
-              :style="{ color: getFileIconColor(currentFilePath), fontSize: '18px' }"
-            />
-            <span class="file-path-title">{{ currentFilePath }}</span>
-          </div>
-          <div class="modal-actions">
-            <div v-if="isHtmlFile" class="preview-mode-switch">
-              <button
-                class="preview-mode-btn"
-                :class="{ active: htmlPreviewMode === 'render' }"
-                @click="htmlPreviewMode = 'render'"
-                title="预览"
-              >
-                <Globe :size="16" />
-              </button>
-              <button
-                class="preview-mode-btn"
-                :class="{ active: htmlPreviewMode === 'source' }"
-                @click="htmlPreviewMode = 'source'"
-                title="源码"
-              >
-                <Code2 :size="16" />
-              </button>
-            </div>
-            <button
-              v-if="currentFile"
-              class="modal-action-btn"
-              @click="downloadFile(currentFile)"
-              title="下载"
-            >
-              <Download :size="18" />
-            </button>
-            <button
-              v-if="currentFile"
-              class="modal-action-btn"
-              @click="openFullscreenPreview"
-              title="全屏预览"
-            >
-              <Maximize2 :size="18" />
-            </button>
-            <button class="modal-action-btn" @click="closePreview" title="关闭">
-              <X :size="18" />
-            </button>
-          </div>
-        </div>
-      </template>
-      <div class="file-content">
-        <template v-if="currentFile?.previewType === 'image' && currentFile?.previewUrl">
-          <div class="image-preview-wrapper">
-            <img :src="currentFile.previewUrl" :alt="currentFilePath" class="image-preview" />
-          </div>
-        </template>
-        <template v-else-if="currentFile?.previewType === 'pdf' && currentFile?.previewUrl">
-          <iframe :src="currentFile.previewUrl" class="pdf-preview" :title="currentFilePath" />
-        </template>
-        <template v-else-if="isHtmlFile && htmlPreviewMode === 'render'">
-          <iframe
-            class="html-preview"
-            :srcdoc="formatContent(currentFile?.content)"
-            :title="currentFilePath"
-            sandbox=""
-          />
-        </template>
-        <template v-else-if="isMarkdown">
-          <MdPreview
-            class="flat-md-preview"
-            :modelValue="formatContent(currentFile?.content)"
-            :theme="theme"
-            previewTheme="github"
-          />
-        </template>
-        <template v-else-if="currentFile?.supported === false">
-          <div class="unsupported-preview">
-            {{ currentFile?.message || '当前文件暂不支持预览，请下载后查看' }}
-          </div>
-        </template>
-        <template v-else>
-          <pre v-if="Array.isArray(currentFile?.content)">{{ formatContent(currentFile.content) }}</pre>
-          <pre
-            v-else-if="isCodePreview && typeof currentFile?.content === 'string'"
-            :class="['file-content-pre', 'code-highlight', codeThemeClass]"
-          ><code class="hljs" v-html="highlightedCodeContent"></code></pre>
-          <pre v-else-if="typeof currentFile?.content === 'string'" class="file-content-pre">{{
-            currentFile.content
-          }}</pre>
-          <pre v-else>{{ JSON.stringify(currentFile, null, 2) }}</pre>
-        </template>
-      </div>
+      <AgentFilePreview
+        :file="currentFile"
+        :filePath="currentFilePath"
+        :showClose="true"
+        :showDownload="true"
+        :showFullscreen="true"
+        @download="downloadFile"
+        @close="closePreview"
+      />
     </a-modal>
 
-    <Teleport to="body">
-      <div v-if="fullscreenPreviewVisible && currentFile" class="fullscreen-preview-overlay">
-        <div class="fullscreen-preview-actions">
-          <div v-if="isHtmlFile" class="preview-mode-switch fullscreen-preview-switch">
-            <button
-              class="preview-mode-btn"
-              :class="{ active: htmlPreviewMode === 'render' }"
-              @click="htmlPreviewMode = 'render'"
-              title="预览"
-            >
-              <Globe :size="16" />
-            </button>
-            <button
-              class="preview-mode-btn"
-              :class="{ active: htmlPreviewMode === 'source' }"
-              @click="htmlPreviewMode = 'source'"
-              title="源码"
-            >
-              <Code2 :size="16" />
-            </button>
-          </div>
-          <button
-            class="modal-action-btn fullscreen-action-btn"
-            @click="closeFullscreenPreview"
-            title="关闭"
-          >
-            <X :size="18" />
-          </button>
-        </div>
-        <div class="fullscreen-preview-content">
-          <div class="file-content fullscreen-file-content">
-            <template v-if="currentFile?.previewType === 'image' && currentFile?.previewUrl">
-              <div class="image-preview-wrapper fullscreen-image-preview-wrapper">
-                <img :src="currentFile.previewUrl" :alt="currentFilePath" class="image-preview" />
-              </div>
-            </template>
-            <template v-else-if="currentFile?.previewType === 'pdf' && currentFile?.previewUrl">
-              <iframe
-                :src="currentFile.previewUrl"
-                class="pdf-preview fullscreen-embed-preview"
-                :title="currentFilePath"
-              />
-            </template>
-            <template v-else-if="isHtmlFile && htmlPreviewMode === 'render'">
-              <iframe
-                class="html-preview fullscreen-embed-preview"
-                :srcdoc="formatContent(currentFile?.content)"
-                :title="currentFilePath"
-                sandbox=""
-              />
-            </template>
-            <template v-else-if="isMarkdown">
-              <MdPreview
-                class="flat-md-preview"
-                :modelValue="formatContent(currentFile?.content)"
-                :theme="theme"
-                previewTheme="github"
-              />
-            </template>
-            <template v-else-if="currentFile?.supported === false">
-              <div class="unsupported-preview fullscreen-unsupported-preview">
-                {{ currentFile?.message || '当前文件暂不支持预览，请下载后查看' }}
-              </div>
-            </template>
-            <template v-else>
-              <pre v-if="Array.isArray(currentFile?.content)">{{
-                formatContent(currentFile.content)
-              }}</pre>
-              <pre
-                v-else-if="isCodePreview && typeof currentFile?.content === 'string'"
-                :class="['file-content-pre', 'code-highlight', codeThemeClass]"
-              ><code class="hljs" v-html="highlightedCodeContent"></code></pre>
-              <pre v-else-if="typeof currentFile?.content === 'string'" class="file-content-pre">{{
-                currentFile.content
-              }}</pre>
-              <pre v-else>{{ JSON.stringify(currentFile, null, 2) }}</pre>
-            </template>
-          </div>
-        </div>
-      </div>
-    </Teleport>
+    <a-modal
+      v-model:open="createDirectoryModalVisible"
+      title="新建文件夹"
+      okText="创建"
+      cancelText="取消"
+      :confirmLoading="creatingDirectory"
+      @ok="createDirectory"
+      @cancel="closeCreateDirectoryModal"
+    >
+      <p>文件夹将创建在{{ resolveWorkspaceTargetDirectory() }}下</p>
+      <a-input
+        v-model:value="newDirectoryName"
+        placeholder="输入文件夹名"
+        :maxlength="120"
+        @pressEnter="createDirectory"
+      />
+    </a-modal>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, onUpdated, nextTick, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   ChevronsDownUp,
   ChevronsUpDown,
-  Code2,
   Download,
-  FolderCode,
-  Globe,
-  Maximize2,
+  FolderPlus,
   RefreshCw,
+  Trash2,
+  Upload,
   X
 } from 'lucide-vue-next'
-import {
-  CheckCircleOutlined,
-  SyncOutlined,
-  ClockCircleOutlined,
-  CloseCircleOutlined,
-  QuestionCircleOutlined
-} from '@ant-design/icons-vue'
-import { MdPreview } from 'md-editor-v3'
-import hljs from 'highlight.js/lib/common'
-import 'md-editor-v3/lib/preview.css'
-import { useThemeStore } from '@/stores/theme'
-import { getFileIcon, getFileIconColor } from '@/utils/file_utils'
-import { getCodeLanguageByPath, isHtmlPreview, isMarkdownPreview } from '@/utils/file_preview'
+import { Modal, message } from 'ant-design-vue'
 import FileTreeComponent from '@/components/FileTreeComponent.vue'
+import AgentFilePreview from '@/components/AgentFilePreview.vue'
 import {
+  createViewerDirectory,
+  deleteViewerFile,
   downloadViewerFile,
   getViewerFileContent,
-  getViewerFileSystemTree
+  getViewerFileSystemTree,
+  uploadViewerFile
 } from '@/apis/viewer_filesystem'
 
 const props = defineProps({
@@ -455,10 +212,6 @@ const props = defineProps({
     type: Number,
     default: 0.35
   },
-  supportsTodo: {
-    type: Boolean,
-    default: false
-  },
   isExpanded: {
     type: Boolean,
     default: false
@@ -467,123 +220,28 @@ const props = defineProps({
 
 const emit = defineEmits(['refresh', 'close', 'resize', 'resizing', 'toggle-expand'])
 const INLINE_PREVIEW_MIN_WIDTH = 920
+const WORKSPACE_PATH = '/home/gem/user-data/workspace'
 
 const panelRef = ref(null)
-const activeTab = ref('files')
+const uploadInputRef = ref(null)
 const modalVisible = ref(false)
-const fullscreenPreviewVisible = ref(false)
+const createDirectoryModalVisible = ref(false)
 const currentFile = ref(null)
 const currentFilePath = ref('')
-const htmlPreviewMode = ref('render')
 const loadingFiles = ref(false)
 const filesystemError = ref('')
 const panelWidth = ref(0)
+const newDirectoryName = ref('')
+const creatingDirectory = ref(false)
+const uploadingFile = ref(false)
 
 const dynamicTreeData = ref([])
 const selectedKeys = ref([])
 const expandedKeys = ref([])
+const deletingPaths = ref(new Set())
 
-const themeStore = useThemeStore()
-const theme = computed(() => (themeStore.isDark ? 'dark' : 'light'))
 const useInlinePreview = computed(() => panelWidth.value >= INLINE_PREVIEW_MIN_WIDTH)
-
-const isMarkdown = computed(() =>
-  isMarkdownPreview(currentFilePath.value, currentFile.value?.previewType)
-)
-const isHtmlFile = computed(
-  () =>
-    currentFile.value?.previewType === 'text' &&
-    typeof currentFile.value?.content === 'string' &&
-    isHtmlPreview(currentFilePath.value)
-)
-const codeThemeClass = computed(() => (themeStore.isDark ? 'hljs-theme-dark' : 'hljs-theme-light'))
-const codeLanguage = computed(() => getCodeLanguageByPath(currentFilePath.value))
-const isCodePreview = computed(
-  () =>
-    currentFile.value?.previewType === 'text' &&
-    typeof currentFile.value?.content === 'string' &&
-    !isHtmlFile.value &&
-    Boolean(codeLanguage.value)
-)
-
-const escapeHtml = (content) =>
-  String(content)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
-
-const highlightedCodeContent = computed(() => {
-  const content = currentFile.value?.content
-  if (!isCodePreview.value || typeof content !== 'string') {
-    return ''
-  }
-
-  try {
-    if (codeLanguage.value) {
-      return hljs.highlight(content, { language: codeLanguage.value }).value
-    }
-    return hljs.highlightAuto(content).value
-  } catch (error) {
-    console.warn('代码高亮失败:', error)
-    return escapeHtml(content)
-  }
-})
-
-const todos = computed(() => props.agentState?.todos || [])
-const completedCount = computed(() => todos.value.filter((t) => t.status === 'completed').length)
-
-const overflowedIds = ref(new Set())
-const todoListRef = ref(null)
-
-const checkOverflow = () => {
-  if (!todoListRef.value) return
-
-  const newOverflowed = new Set()
-  const textElements = todoListRef.value.querySelectorAll('.todo-text')
-  textElements.forEach((el, index) => {
-    if (el.scrollWidth > el.clientWidth) {
-      newOverflowed.add(index)
-    }
-  })
-
-  if (overflowedIds.value.size === newOverflowed.size) {
-    let isSame = true
-    for (const val of newOverflowed) {
-      if (!overflowedIds.value.has(val)) {
-        isSame = false
-        break
-      }
-    }
-    if (isSame) return
-  }
-
-  overflowedIds.value = newOverflowed
-}
-
-onUpdated(() => {
-  nextTick(checkOverflow)
-})
-
-const updateActiveTab = () => {
-  if (
-    activeTab.value === 'files' &&
-    dynamicTreeData.value.length === 0 &&
-    props.supportsTodo &&
-    todos.value.length > 0
-  ) {
-    activeTab.value = 'todos'
-  }
-}
-
-watch(
-  [() => props.agentState?.todos],
-  () => {
-    updateActiveTab()
-  },
-  { deep: true }
-)
+const isCompactHeader = computed(() => panelWidth.value > 0 && panelWidth.value < 360)
 
 const buildDisplayName = (fullPath) => {
   const normalized = String(fullPath || '').replace(/\/+$/, '')
@@ -651,6 +309,72 @@ const updateTreeChildren = (nodes, targetKey, children) => {
   })
 }
 
+const removeTreeNode = (nodes, targetKey) => {
+  return nodes.reduce((result, node) => {
+    if (node.key === targetKey) {
+      return result
+    }
+
+    const nextNode = node.children?.length
+      ? {
+          ...node,
+          children: removeTreeNode(node.children, targetKey)
+        }
+      : node
+
+    result.push(nextNode)
+    return result
+  }, [])
+}
+
+const normalizePathKey = (path) => String(path || '').replace(/\/+$/, '')
+
+const isWorkspacePath = (path) => {
+  const normalizedPath = normalizePathKey(path)
+  return normalizedPath === WORKSPACE_PATH || normalizedPath.startsWith(`${WORKSPACE_PATH}/`)
+}
+
+const parentPathOf = (path) => {
+  const normalizedPath = normalizePathKey(path)
+  if (!normalizedPath || normalizedPath === '/') return '/'
+  const parts = normalizedPath.split('/').filter(Boolean)
+  parts.pop()
+  return parts.length ? `/${parts.join('/')}` : '/'
+}
+
+const findTreeNode = (nodes, targetKey) => {
+  const normalizedTargetKey = normalizePathKey(targetKey)
+  for (const node of nodes) {
+    if (normalizePathKey(node.key) === normalizedTargetKey) return node
+    if (node.children?.length) {
+      const child = findTreeNode(node.children, targetKey)
+      if (child) return child
+    }
+  }
+  return null
+}
+
+const resolveWorkspaceTargetDirectory = () => {
+  const selectedKey = selectedKeys.value[0]
+  if (!selectedKey) return WORKSPACE_PATH
+
+  // 根据当前选中节点推断写入目录，避免把文件上传到只读命名空间。
+  const selectedNode = findTreeNode(dynamicTreeData.value, selectedKey)
+  const targetPath = selectedNode?.isLeaf
+    ? parentPathOf(selectedKey)
+    : normalizePathKey(selectedKey)
+  return isWorkspacePath(targetPath) ? targetPath : ''
+}
+
+const isSameOrChildPath = (path, targetPath) => {
+  const normalizedPath = normalizePathKey(path)
+  const normalizedTargetPath = normalizePathKey(targetPath)
+  if (!normalizedPath || !normalizedTargetPath) return false
+  return (
+    normalizedPath === normalizedTargetPath || normalizedPath.startsWith(`${normalizedTargetPath}/`)
+  )
+}
+
 const parseDownloadFilename = (contentDisposition) => {
   if (!contentDisposition) return ''
 
@@ -676,12 +400,6 @@ const getFileName = (fileItem) => {
     return String(fileItem.path).split('/').pop() || String(fileItem.path)
   }
   return '未知文件'
-}
-
-const formatContent = (content) => {
-  if (Array.isArray(content)) return content.join('\n')
-  if (content === undefined || content === null) return ''
-  return String(content)
 }
 
 const refreshFileSystem = async () => {
@@ -739,6 +457,28 @@ const loadData = (treeNode) => {
   })
 }
 
+const refreshDirectoryChildren = async (directoryPath) => {
+  const normalizedDirectoryPath = normalizePathKey(directoryPath)
+  const targetNode = findTreeNode(dynamicTreeData.value, normalizedDirectoryPath)
+  if (!targetNode || targetNode.isLeaf) {
+    return
+  }
+
+  const res = await getViewerFileSystemTree(
+    props.threadId,
+    normalizedDirectoryPath,
+    props.agentId,
+    props.agentConfigId
+  )
+  if (res?.entries) {
+    const children = sortEntries(res.entries).map((entry) => createTreeNode(entry))
+    dynamicTreeData.value = updateTreeChildren(dynamicTreeData.value, targetNode.key, children)
+    if (!expandedKeys.value.includes(targetNode.key)) {
+      expandedKeys.value = [...expandedKeys.value, targetNode.key]
+    }
+  }
+}
+
 const fileTreeData = computed(() => dynamicTreeData.value)
 
 let panelResizeObserver = null
@@ -756,7 +496,6 @@ const onFileSelect = async (nextSelectedKeys, { node }) => {
 
   revokeCurrentPreviewUrl()
   currentFilePath.value = node.key
-  htmlPreviewMode.value = 'render'
   currentFile.value = {
     ...node.fileData,
     content: 'Loading...',
@@ -809,22 +548,145 @@ const onFileSelect = async (nextSelectedKeys, { node }) => {
 }
 
 const closePreview = () => {
-  fullscreenPreviewVisible.value = false
   revokeCurrentPreviewUrl()
   modalVisible.value = false
   currentFile.value = null
   currentFilePath.value = ''
-  htmlPreviewMode.value = 'render'
   selectedKeys.value = []
 }
 
-const openFullscreenPreview = () => {
-  if (!currentFile.value) return
-  fullscreenPreviewVisible.value = true
+const pruneTreeStateAfterDelete = (targetPath) => {
+  selectedKeys.value = selectedKeys.value.filter((key) => !isSameOrChildPath(key, targetPath))
+  expandedKeys.value = expandedKeys.value.filter((key) => !isSameOrChildPath(key, targetPath))
+
+  if (isSameOrChildPath(currentFilePath.value, targetPath)) {
+    closePreview()
+  }
 }
 
-const closeFullscreenPreview = () => {
-  fullscreenPreviewVisible.value = false
+const confirmDeleteNode = (node) => {
+  const fileName = node?.title || getFileName(node?.fileData)
+  const isDirectory = !node?.isLeaf
+  Modal.confirm({
+    title: isDirectory ? `确认删除文件夹「${fileName}」？` : `确认删除文件「${fileName}」？`,
+    content: isDirectory ? '将删除该文件夹及其所有内容，删除后不可恢复。' : '删除后不可恢复。',
+    okText: '删除',
+    okType: 'danger',
+    cancelText: '取消',
+    onOk: async () => {
+      const nextDeletingPaths = new Set(deletingPaths.value)
+      nextDeletingPaths.add(node.key)
+      deletingPaths.value = nextDeletingPaths
+
+      try {
+        await deleteViewerFile(props.threadId, node.key, props.agentId, props.agentConfigId)
+        dynamicTreeData.value = removeTreeNode(dynamicTreeData.value, node.key)
+        pruneTreeStateAfterDelete(node.key)
+        message.success(isDirectory ? '文件夹删除成功' : '文件删除成功')
+      } catch (error) {
+        console.error(isDirectory ? '删除文件夹失败:' : '删除文件失败:', error)
+        message.error(error?.message || (isDirectory ? '删除文件夹失败' : '删除文件失败'))
+      } finally {
+        const latestDeletingPaths = new Set(deletingPaths.value)
+        latestDeletingPaths.delete(node.key)
+        deletingPaths.value = latestDeletingPaths
+      }
+    }
+  })
+}
+
+const openCreateDirectoryModal = () => {
+  if (!props.threadId) return
+  const targetDirectory = resolveWorkspaceTargetDirectory()
+  if (!targetDirectory) {
+    message.warning('只能在 workspace 目录下新建文件夹')
+    return
+  }
+  newDirectoryName.value = ''
+  createDirectoryModalVisible.value = true
+}
+
+const closeCreateDirectoryModal = () => {
+  createDirectoryModalVisible.value = false
+  newDirectoryName.value = ''
+}
+
+const createDirectory = async () => {
+  if (creatingDirectory.value) return
+  const targetDirectory = resolveWorkspaceTargetDirectory()
+  const directoryName = newDirectoryName.value.trim()
+
+  if (!targetDirectory) {
+    message.warning('只能在 workspace 目录下新建文件夹')
+    return
+  }
+  if (!directoryName) {
+    message.warning('请输入文件夹名')
+    return
+  }
+
+  creatingDirectory.value = true
+  try {
+    await createViewerDirectory(
+      props.threadId,
+      targetDirectory,
+      directoryName,
+      props.agentId,
+      props.agentConfigId
+    )
+    await refreshDirectoryChildren(targetDirectory)
+    closeCreateDirectoryModal()
+    message.success('文件夹创建成功')
+  } catch (error) {
+    console.error('创建文件夹失败:', error)
+    message.error(error?.message || '创建文件夹失败')
+  } finally {
+    creatingDirectory.value = false
+  }
+}
+
+const openUploadFilePicker = () => {
+  if (!props.threadId || uploadingFile.value) return
+  const targetDirectory = resolveWorkspaceTargetDirectory()
+  if (!targetDirectory) {
+    message.warning('只能上传到 workspace 目录')
+    return
+  }
+  if (uploadInputRef.value) {
+    uploadInputRef.value.value = ''
+    uploadInputRef.value.click()
+  }
+}
+
+const handleUploadInputChange = async (event) => {
+  const file = event.target?.files?.[0]
+  if (!file || uploadingFile.value) return
+
+  const targetDirectory = resolveWorkspaceTargetDirectory()
+  if (!targetDirectory) {
+    message.warning('只能上传到 workspace 目录')
+    event.target.value = ''
+    return
+  }
+
+  uploadingFile.value = true
+  try {
+    await uploadViewerFile(
+      props.threadId,
+      targetDirectory,
+      file,
+      props.agentId,
+      props.agentConfigId
+    )
+    await refreshDirectoryChildren(targetDirectory)
+    message.success('文件上传成功')
+  } catch (error) {
+    console.error('上传文件失败:', error)
+    message.error(error?.message || '上传文件失败')
+  } finally {
+    uploadingFile.value = false
+    event.target.value = ''
+  }
 }
 
 const downloadFile = async (fileItem) => {
@@ -922,8 +784,6 @@ const stopResize = (e) => {
 }
 
 onMounted(() => {
-  nextTick(checkOverflow)
-  updateActiveTab()
   refreshFileSystem()
 
   if (panelRef.value && typeof ResizeObserver !== 'undefined') {
@@ -949,7 +809,6 @@ onUnmounted(() => {
   window.removeEventListener('pointercancel', stopResize)
   document.body.style.cursor = ''
   document.body.style.userSelect = ''
-  document.body.style.overflow = ''
   revokeCurrentPreviewUrl()
 })
 
@@ -971,14 +830,6 @@ watch(useInlinePreview, (isInline) => {
   }
 
   modalVisible.value = !isInline
-})
-
-watch([modalVisible, fullscreenPreviewVisible], ([modalOpen, fullscreenOpen]) => {
-  document.body.style.overflow = fullscreenOpen ? 'hidden' : ''
-
-  if (fullscreenOpen && modalOpen) {
-    modalVisible.value = false
-  }
 })
 </script>
 
@@ -1018,29 +869,112 @@ watch([modalVisible, fullscreenPreviewVisible], ([modalOpen, fullscreenOpen]) =>
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 4px 16px;
-  height: 56px;
+  min-height: 44px;
   background: var(--gray-25);
   flex-shrink: 0;
+
+  &.is-compact {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 12px;
+
+    .panel-header-main {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .file-toolbar {
+      order: 2;
+      width: 100%;
+      justify-content: flex-start;
+      padding: 4px;
+      border-right: none;
+      border: 1px solid var(--gray-150);
+      border-radius: 8px;
+      background: var(--gray-0);
+    }
+  }
+}
+
+.panel-header-main {
+  display: contents;
+}
+
+.header-action-btn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--gray-600);
+  cursor: pointer;
+  padding: 0;
+  transition: all 0.15s ease;
+
+  &:hover {
+    background: var(--gray-100);
+    color: var(--gray-900);
+  }
+
+  &:disabled {
+    color: var(--gray-300);
+    cursor: not-allowed;
+    background: transparent;
+  }
 }
 
 .panel-title {
   display: flex;
   align-items: center;
   gap: 12px;
+  order: 1;
+  flex: 1;
+  min-width: 0;
   font-weight: 600;
   font-size: 14px;
   color: var(--gray-900);
 
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .header-icon {
+    flex-shrink: 0;
     color: var(--gray-700);
   }
 }
 
-.header-actions {
+.file-toolbar,
+.window-actions {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+.file-toolbar {
+  order: 2;
+  padding-right: 8px;
+  border-right: 1px solid var(--gray-300);
+}
+
+.window-actions {
+  order: 3;
+  flex-shrink: 0;
+}
+
+.hidden-file-input {
+  display: none;
 }
 
 .close-btn {
@@ -1058,67 +992,6 @@ watch([modalVisible, fullscreenPreviewVisible], ([modalOpen, fullscreenOpen]) =>
   &:hover {
     background: var(--gray-100);
     color: var(--gray-700);
-  }
-}
-
-.tabs {
-  display: flex;
-  background: var(--gray-25);
-  position: relative;
-  align-items: center;
-  padding: 8px 10px;
-  padding-top: 0px;
-  gap: 4px;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--gray-150);
-}
-
-.tab-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.tab {
-  padding: 4px 12px;
-  border: none;
-  background: none;
-  color: var(--gray-600);
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 500;
-  transition: all 0.15s ease;
-  border-radius: 999px;
-
-  &:hover {
-    background: var(--gray-150);
-    color: var(--gray-900);
-  }
-
-  &.active {
-    background: var(--gray-150);
-    color: var(--gray-900);
-  }
-}
-
-.tab-action-btn {
-  width: 28px;
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--gray-600);
-  cursor: pointer;
-  padding: 0;
-  transition: all 0.15s ease;
-
-  &:hover {
-    background: var(--gray-150);
-    color: var(--gray-900);
   }
 }
 
@@ -1376,282 +1249,8 @@ watch([modalVisible, fullscreenPreviewVisible], ([modalOpen, fullscreenOpen]) =>
   }
 }
 
-.file-content {
-  min-height: 300px;
-  max-height: 80vh;
-  overflow-y: auto;
-  border-radius: 6px;
-
-  &::-webkit-scrollbar {
-    width: 8px;
-  }
-
-  &::-webkit-scrollbar-track {
-    background: var(--gray-50);
-    border-radius: 4px;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background: var(--gray-300);
-    border-radius: 4px;
-
-    &:hover {
-      background: var(--gray-400);
-    }
-  }
-
-  pre {
-    font-family: 'JetBrains Mono', 'Fira Code', 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
-    font-size: 13px;
-    line-height: 1.5;
-    margin: 0;
-    white-space: pre-wrap;
-    word-wrap: break-word;
-    color: var(--gray-1000);
-    background: transparent;
-  }
-
-  .flat-md-preview {
-    padding: 12px;
-  }
-}
-
-.fullscreen-preview-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 1200;
-  background: var(--gray-0);
-}
-
-.fullscreen-preview-actions {
-  position: fixed;
-  top: 16px;
-  right: 16px;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.fullscreen-preview-switch {
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
-}
-
-.fullscreen-action-btn {
-  width: 40px;
-  height: 40px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.9);
-  border: 1px solid var(--gray-200);
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
-  backdrop-filter: blur(10px);
-}
-
-.fullscreen-preview-content {
-  position: absolute;
-  inset: 0;
-  min-height: 0;
-}
-
-.fullscreen-file-content {
-  height: 100vh;
-  max-height: none;
-  min-height: 100vh;
-  padding: 24px;
-  border-radius: 0;
-}
-
-.fullscreen-image-preview-wrapper {
-  min-height: calc(100vh - 48px);
-  align-items: center;
-}
-
-.fullscreen-embed-preview {
-  min-height: calc(100vh - 48px);
-  height: calc(100vh - 48px);
-  border-radius: 12px;
-}
-
-.fullscreen-unsupported-preview {
-  min-height: calc(100vh - 48px);
-}
-
-.file-content-pre.code-highlight {
-  border-radius: 8px;
-  background: var(--gray-25);
-  border: 1px solid var(--gray-150);
-  white-space: pre;
-  overflow-x: auto;
-}
-
-.file-content-pre.code-highlight code {
-  padding: 14px 16px;
-  display: block;
-  white-space: pre;
-  color: inherit;
-  min-height: calc(80vh - 40px);
-}
-
-.fullscreen-file-content .file-content-pre.code-highlight code {
-  min-height: calc(100vh - 48px);
-}
-
-.image-preview-wrapper {
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
-}
-
-.image-preview {
-  display: block;
-  max-width: 100%;
-  max-height: calc(80vh - 32px);
-  object-fit: contain;
-  border-radius: 6px;
-}
-
-.fullscreen-file-content .image-preview {
-  max-height: calc(100vh - 48px);
-}
-
-.pdf-preview {
-  width: 100%;
-  min-height: calc(80vh - 40px);
-  border: none;
-  border-radius: 6px;
-  background: var(--gray-25);
-}
-
-.html-preview {
-  width: 100%;
-  min-height: calc(80vh - 40px);
-  border: 1px solid var(--gray-150);
-  border-radius: 6px;
-  background: #fff;
-}
-
-.unsupported-preview {
-  min-height: 260px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  color: var(--gray-600);
-  font-size: 14px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-}
-
-.modal-header-title {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  width: 100%;
-}
-
-.file-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.modal-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.preview-mode-switch {
-  display: flex;
-  align-items: center;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--gray-100);
-}
-
-.preview-mode-btn {
-  width: 30px;
-  height: 30px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--gray-600);
-  cursor: pointer;
-  transition: all 0.15s ease;
-
-  &.active {
-    background: var(--gray-0);
-    color: var(--gray-900);
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
-  }
-}
-
-.modal-action-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  background: transparent;
-  border: none;
-  border-radius: 4px;
-  color: var(--gray-600);
-  cursor: pointer;
-  transition: all 0.15s ease;
-  padding: 0;
-
-  &:hover {
-    background: var(--gray-100);
-    color: var(--gray-900);
-  }
-
-  &:active {
-    background: var(--gray-200);
-  }
-}
-
-.file-path-title {
-  font-weight: 400;
-  color: var(--gray-700);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:deep(.ant-modal) {
-  z-index: 1050;
-}
-
-:deep(.ant-modal-content) {
-  border-radius: 8px;
-  overflow: hidden;
-  border: 1px solid var(--gray-200);
-  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
-}
-
-:deep(.ant-modal-header) {
-  background: var(--main-5);
-  border-bottom: 1px solid var(--gray-200);
-  padding: 16px 20px;
-}
-
-:deep(.ant-modal-title) {
-  font-weight: 600;
-  color: var(--gray-1000);
-  font-family: 'JetBrains Mono', 'Fira Code', 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
-}
-
-:deep(.ant-modal-body) {
-  padding: 0;
-}
-
 /* File Tree Styles - VS Code Style Refined */
 .file-tree-container {
-  padding: 4px;
   margin: 0 -4px;
   min-height: 0;
 }
@@ -1700,10 +1299,19 @@ watch([modalVisible, fullscreenPreviewVisible], ([modalOpen, fullscreenOpen]) =>
   color: var(--gray-500);
   cursor: pointer;
   padding: 0;
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
 }
 
 .tree-download-btn:hover {
   color: var(--main-600);
+}
+
+.tree-delete-btn:hover:not(:disabled) {
+  color: var(--error-600, #dc2626);
 }
 
 /* 附件列表专用样式 */
@@ -1720,6 +1328,37 @@ watch([modalVisible, fullscreenPreviewVisible], ([modalOpen, fullscreenOpen]) =>
   &.ant-tree-node-selected {
     background-color: var(--gray-100);
     border-color: var(--main-300);
+  }
+}
+</style>
+
+<style lang="less">
+.agent-file-preview-modal {
+  .ant-modal {
+    z-index: 1050;
+    .ant-modal-content {
+      border-radius: 8px;
+      padding: 0;
+      overflow: hidden;
+      border: 1px solid var(--gray-200);
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+    }
+
+    :deep(.ant-modal-header) {
+      background: var(--main-5);
+      border-bottom: 1px solid var(--gray-200);
+      padding: 16px 20px;
+    }
+
+    :deep(.ant-modal-title) {
+      font-weight: 600;
+      color: var(--gray-1000);
+      font-family: 'JetBrains Mono', 'Fira Code', 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+    }
+
+    :deep(.ant-modal-body) {
+      padding: 0;
+    }
   }
 }
 </style>

@@ -118,6 +118,29 @@ def extract_agent_state(values: dict) -> AgentStatePayload:
     return result
 
 
+def _agent_state_signature(agent_state: AgentStatePayload | dict | None) -> str:
+    if not agent_state:
+        return ""
+    try:
+        return json.dumps(agent_state, ensure_ascii=False, sort_keys=True)
+    except Exception:
+        return str(agent_state)
+
+
+async def _stream_agent_events(agent, messages, *, input_context=None, **kwargs):
+    if hasattr(agent, "stream_messages_with_state"):
+        async for mode, payload in agent.stream_messages_with_state(
+            messages,
+            input_context=input_context,
+            **kwargs,
+        ):
+            yield mode, payload
+        return
+
+    async for msg, metadata in agent.stream_messages(messages, input_context=input_context, **kwargs):
+        yield "messages", (msg, metadata)
+
+
 async def _get_existing_message_ids(conv_repo: ConversationRepository, thread_id: str) -> set[str]:
     existing_messages = await conv_repo.get_messages_by_thread_id(thread_id)
     return {
@@ -222,28 +245,23 @@ async def save_messages_from_langgraph_state(
     config_dict: dict,
     trace_info: dict[str, Any] | None = None,
 ) -> None:
-    try:
-        messages = await _get_langgraph_messages(agent_instance, config_dict)
-        if messages is None:
-            return
+    messages = await _get_langgraph_messages(agent_instance, config_dict)
+    if messages is None:
+        return
 
-        existing_ids = await _get_existing_message_ids(conv_repo, thread_id)
+    existing_ids = await _get_existing_message_ids(conv_repo, thread_id)
 
-        for msg in messages:
-            msg_dict = msg.model_dump() if hasattr(msg, "model_dump") else {}
-            msg_type = msg_dict.get("type", "unknown")
+    for msg in messages:
+        msg_dict = msg.model_dump() if hasattr(msg, "model_dump") else {}
+        msg_type = msg_dict.get("type", "unknown")
 
-            if msg_type == "human" or getattr(msg, "id", None) in existing_ids:
-                continue
+        if msg_type == "human" or getattr(msg, "id", None) in existing_ids:
+            continue
 
-            if msg_type == "ai":
-                await _save_ai_message(conv_repo, thread_id, msg_dict, trace_info=trace_info)
-            elif msg_type == "tool":
-                await _save_tool_message(conv_repo, msg_dict)
-
-    except Exception as e:
-        logger.error(f"Error saving messages from LangGraph state: {e}")
-        logger.error(traceback.format_exc())
+        if msg_type == "ai":
+            await _save_ai_message(conv_repo, thread_id, msg_dict, trace_info=trace_info)
+        elif msg_type == "tool":
+            await _save_tool_message(conv_repo, msg_dict)
 
 
 def _extract_interrupt_info(state) -> Any | None:
@@ -420,8 +438,10 @@ async def check_and_handle_interrupts(
 async def _ensure_thread_bound_agent_config(
     *,
     conv_repo: ConversationRepository,
+    agent_config_repo: AgentConfigRepository,
     thread_id: str,
     user_id: str,
+    department_id: int,
     agent_id: str,
     agent_config_id: int,
 ) -> None:
@@ -435,7 +455,22 @@ async def _ensure_thread_bound_agent_config(
 
     current_agent_config_id = (conversation.extra_metadata or {}).get("agent_config_id")
     if current_agent_config_id != int(agent_config_id):
-        await conv_repo.bind_agent_config(thread_id, agent_config_id)
+        # 检查目标配置是否存在于配置表中
+        config_item = await agent_config_repo.get_by_id(int(agent_config_id))
+        if config_item is None:
+            # 配置已损坏或已移除，切换到默认配置
+            logger.warning(
+                f"Config {agent_config_id} not found for thread {thread_id}, "
+                f"switching to default config for agent {agent_id}"
+            )
+            default_config = await agent_config_repo.get_or_create_default(
+                department_id=department_id,
+                agent_id=agent_id,
+                created_by=user_id,
+            )
+            await conv_repo.bind_agent_config(thread_id, default_config.id)
+        else:
+            await conv_repo.bind_agent_config(thread_id, agent_config_id)
 
 
 async def agent_chat(
@@ -539,10 +574,13 @@ async def agent_chat(
 
     try:
         conv_repo = ConversationRepository(db)
+        agent_config_repo = AgentConfigRepository(db)
         await _ensure_thread_bound_agent_config(
             conv_repo=conv_repo,
+            agent_config_repo=agent_config_repo,
             thread_id=thread_id,
             user_id=user_id,
+            department_id=current_user.department_id,
             agent_id=agent_id,
             agent_config_id=agent_config_id,
         )
@@ -554,7 +592,10 @@ async def agent_chat(
                 content=query,
                 message_type=message_type,
                 image_content=image_content,
-                extra_metadata={"raw_message": human_message.model_dump()},
+                extra_metadata={
+                    "raw_message": human_message.model_dump(),
+                    "request_id": meta.get("request_id"),
+                },
             )
         except Exception as e:
             logger.error(f"Error saving user message: {e}")
@@ -602,13 +643,23 @@ async def agent_chat(
         except Exception:
             agent_state = {}
 
-        await save_messages_from_langgraph_state(
-            agent_instance=agent,
-            thread_id=thread_id,
-            conv_repo=conv_repo,
-            config_dict=langgraph_config,
-            trace_info=trace_info,
-        )
+        try:
+            await save_messages_from_langgraph_state(
+                agent_instance=agent,
+                thread_id=thread_id,
+                conv_repo=conv_repo,
+                config_dict=langgraph_config,
+                trace_info=trace_info,
+            )
+        except Exception as e:
+            logger.error(f"Error saving messages from LangGraph state: {e}")
+            logger.error(traceback.format_exc())
+            return {
+                "status": "error",
+                "error_type": "save_message_error",
+                "error_message": f"消息保存失败: {e}",
+                "request_id": meta.get("request_id"),
+            }
 
         return {
             "status": "finished",
@@ -738,13 +789,17 @@ async def stream_agent_chat(
     full_msg = None
     accumulated_content: list[str] = []
     trace_info: dict[str, Any] = {}
+    last_agent_state_signature = ""
 
     try:
         conv_repo = ConversationRepository(db)
+        agent_config_repo = AgentConfigRepository(db)
         await _ensure_thread_bound_agent_config(
             conv_repo=conv_repo,
+            agent_config_repo=agent_config_repo,
             thread_id=thread_id,
             user_id=user_id,
+            department_id=current_user.department_id,
             agent_id=agent_id,
             agent_config_id=agent_config_id,
         )
@@ -756,7 +811,10 @@ async def stream_agent_chat(
                 content=query,
                 message_type=message_type,
                 image_content=image_content,
-                extra_metadata={"raw_message": human_message.model_dump()},
+                extra_metadata={
+                    "raw_message": human_message.model_dump(),
+                    "request_id": meta.get("request_id"),
+                },
             )
         except Exception as e:
             logger.error(f"Error saving user message: {e}")
@@ -769,13 +827,23 @@ async def stream_agent_chat(
 
         full_msg = None
         accumulated_content = []
-        async for msg, metadata in agent.stream_messages(
+        async for mode, payload in _stream_agent_events(
+            agent,
             messages,
             input_context=input_context,
             callbacks=langfuse_run.callbacks,
             metadata=langfuse_run.metadata,
             tags=langfuse_run.tags,
         ):
+            if mode == "values":
+                agent_state = extract_agent_state(payload if isinstance(payload, dict) else {})
+                signature = _agent_state_signature(agent_state)
+                if signature and signature != last_agent_state_signature:
+                    last_agent_state_signature = signature
+                    yield make_chunk(status="agent_state", agent_state=agent_state, meta=meta)
+                continue
+
+            msg, metadata = payload
             if isinstance(msg, AIMessageChunk):
                 accumulated_content.append(msg.content)
                 trace_info = get_trace_info(langfuse_run)
@@ -799,16 +867,6 @@ async def stream_agent_chat(
                 msg_dict = msg.model_dump()
                 trace_info = get_trace_info(langfuse_run)
                 yield make_chunk(msg=msg_dict, metadata=metadata, status="loading")
-
-                try:
-                    if msg_dict.get("type") == "tool":
-                        graph = await agent.get_graph()
-                        state = await graph.aget_state(langgraph_config)
-                        agent_state = extract_agent_state(getattr(state, "values", {})) if state else {}
-                        if agent_state:
-                            yield make_chunk(status="agent_state", agent_state=agent_state, meta=meta)
-                except Exception as e:
-                    logger.error(f"Error processing tool message: {e}")
 
         full_msg = _ensure_full_msg(full_msg, accumulated_content)
         trace_info = get_trace_info(langfuse_run)
@@ -836,17 +894,24 @@ async def stream_agent_chat(
         except Exception:
             agent_state = {}
 
-        if agent_state:
+        final_signature = _agent_state_signature(agent_state)
+        if final_signature and final_signature != last_agent_state_signature:
+            last_agent_state_signature = final_signature
             yield make_chunk(status="agent_state", agent_state=agent_state, meta=meta)
 
         # 先存储数据库，再返回 finished，避免前端查询时数据未落库
-        await save_messages_from_langgraph_state(
-            agent_instance=agent,
-            thread_id=thread_id,
-            conv_repo=conv_repo,
-            config_dict=langgraph_config,
-            trace_info=trace_info,
-        )
+        try:
+            await save_messages_from_langgraph_state(
+                agent_instance=agent,
+                thread_id=thread_id,
+                conv_repo=conv_repo,
+                config_dict=langgraph_config,
+                trace_info=trace_info,
+            )
+        except Exception as e:
+            logger.error(f"Error saving messages from LangGraph state: {e}")
+            logger.error(traceback.format_exc())
+            yield make_chunk(status="warning", message=f"消息保存失败: {e}", meta=meta)
 
         yield make_chunk(status="finished", meta=meta)
 
@@ -959,6 +1024,7 @@ async def stream_agent_resume(
         message_type="resume",
     )
     trace_info: dict[str, Any] = {}
+    last_agent_state_signature = ""
 
     stream_source = graph.astream(
         resume_command,
@@ -969,11 +1035,20 @@ async def stream_agent_resume(
             "metadata": langfuse_run.metadata,
             "tags": langfuse_run.tags,
         },
-        stream_mode="messages",
+        stream_mode=["messages", "values"],
     )
 
     try:
-        async for msg, metadata in stream_source:
+        async for mode, payload in stream_source:
+            if mode == "values":
+                agent_state = extract_agent_state(payload if isinstance(payload, dict) else {})
+                signature = _agent_state_signature(agent_state)
+                if signature and signature != last_agent_state_signature:
+                    last_agent_state_signature = signature
+                    yield make_resume_chunk(status="agent_state", agent_state=agent_state, meta=meta)
+                continue
+
+            msg, metadata = payload
             trace_info = get_trace_info(langfuse_run)
             msg_dict = msg.model_dump()
             if "id" not in msg_dict:
@@ -989,15 +1064,30 @@ async def stream_agent_resume(
 
         meta["time_cost"] = asyncio.get_event_loop().time() - start_time
 
+        try:
+            state = await graph.aget_state(langgraph_config)
+            agent_state = extract_agent_state(getattr(state, "values", {})) if state else {}
+        except Exception:
+            agent_state = {}
+
+        final_signature = _agent_state_signature(agent_state)
+        if final_signature and final_signature != last_agent_state_signature:
+            yield make_resume_chunk(status="agent_state", agent_state=agent_state, meta=meta)
+
         # 先存储数据库，再返回 finished，避免前端查询时数据未落库
         conv_repo = ConversationRepository(db)
-        await save_messages_from_langgraph_state(
-            agent_instance=agent,
-            thread_id=thread_id,
-            conv_repo=conv_repo,
-            config_dict=langgraph_config,
-            trace_info=trace_info,
-        )
+        try:
+            await save_messages_from_langgraph_state(
+                agent_instance=agent,
+                thread_id=thread_id,
+                conv_repo=conv_repo,
+                config_dict=langgraph_config,
+                trace_info=trace_info,
+            )
+        except Exception as e:
+            logger.error(f"Error saving messages from LangGraph state: {e}")
+            logger.error(traceback.format_exc())
+            yield make_resume_chunk(status="warning", message=f"消息保存失败: {e}", meta=meta)
 
         yield make_resume_chunk(status="finished", meta=meta)
 

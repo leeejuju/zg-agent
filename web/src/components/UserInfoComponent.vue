@@ -4,15 +4,19 @@
       <div class="user-info-dropdown" :data-align="showRole ? 'left' : 'center'">
         <div class="user-avatar">
           <img
-            v-if="userStore.avatar"
-            :src="userStore.avatar"
+            v-if="avatarSrc"
+            :src="avatarSrc"
             :alt="userStore.username"
             class="avatar-image"
+            @error="handleAvatarError"
           />
           <CircleUser v-else />
           <!-- <div class="user-role-badge" :class="userRoleClass"></div> -->
         </div>
-        <div v-if="showRole">{{ userStore.username }}</div>
+        <div v-if="showRole" class="user-name">{{ userStore.username }}</div>
+        <div v-if="slots.actions" class="user-info-actions">
+          <slot name="actions" />
+        </div>
       </div>
       <template #overlay>
         <a-menu>
@@ -64,23 +68,18 @@
     <a-button v-else-if="showButton" type="primary" @click="goToLogin"> 登录 </a-button>
 
     <!-- 个人资料弹窗 -->
-    <a-modal
-      v-model:open="profileModalVisible"
-      title="个人资料"
-      :footer="null"
-      width="520px"
-      class="profile-modal"
-    >
+    <a-modal v-model:open="profileModalVisible" :footer="null" width="420px" class="profile-modal">
       <div class="profile-content">
         <!-- 头像区域 -->
         <div class="avatar-section">
           <div class="avatar-container">
             <div class="avatar-display">
               <img
-                v-if="userStore.avatar"
-                :src="userStore.avatar"
+                v-if="avatarSrc"
+                :src="avatarSrc"
                 :alt="userStore.username"
                 class="large-avatar"
+                @error="handleAvatarError"
               />
               <div v-else class="default-avatar">
                 <CircleUser :size="60" />
@@ -93,7 +92,12 @@
                 @change="handleAvatarChange"
                 accept="image/*"
               >
-                <a-button type="primary" size="small" :loading="avatarUploading">
+                <a-button
+                  type="primary"
+                  class="lucide-icon-btn"
+                  size="small"
+                  :loading="avatarUploading"
+                >
                   <template #icon><Upload size="14" /></template>
                   {{ userStore.avatar ? '更换头像' : '上传头像' }}
                 </a-button>
@@ -144,10 +148,8 @@
           </div>
           <div class="info-item">
             <div class="info-label">角色</div>
-            <div class="info-value">
-              <a-tag :color="getRoleColor(userStore.userRole)" class="role-tag">
-                {{ userRoleText }}
-              </a-tag>
+            <div class="info-value" :style="{ color: getRoleColor(userStore.userRole) }">
+              {{ userRoleText }}
             </div>
           </div>
           <div class="info-item" v-if="userStore.departmentId">
@@ -180,18 +182,16 @@
 </template>
 
 <script setup>
-import { computed, ref, inject, h } from 'vue'
+import { computed, ref, inject, h, useSlots, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import DebugComponent from '@/components/DebugComponent.vue'
 import { message } from 'ant-design-vue'
 import {
   CircleUser,
-  UserRoundCheck,
   BookOpen,
   Sun,
   Moon,
-  User,
   LogOut,
   Upload,
   Settings,
@@ -202,6 +202,7 @@ import { useThemeStore } from '@/stores/theme'
 const router = useRouter()
 const userStore = useUserStore()
 const themeStore = useThemeStore()
+const slots = useSlots()
 
 // 预定义图标组件，避免 Vue 警告
 const BookOpenIcon = h(BookOpen, { size: '16' })
@@ -210,6 +211,7 @@ const MoonIcon = h(Moon, { size: '16' })
 const TerminalIcon = h(Terminal, { size: '16' })
 const SettingsIcon = h(Settings, { size: '16' })
 const LogOutIcon = h(LogOut, { size: '16' })
+const DEFAULT_AVATAR_URL = 'https://xerrors.oss-cn-shanghai.aliyuncs.com/github/default.jpeg'
 
 // 调试面板状态
 const showDebug = ref(false)
@@ -221,12 +223,37 @@ const { openSettingsModal } = inject('settingsModal', {})
 const profileModalVisible = ref(false)
 const avatarUploading = ref(false)
 const profileEditing = ref(false)
+const avatarLoadFailed = ref(false)
+const defaultAvatarLoadFailed = ref(false)
 const editedProfile = ref({
   username: '',
   phone_number: ''
 })
 
-const props = defineProps({
+// 用户头像不可用时回退到公共默认头像；默认头像异常时再显示图标占位。
+const avatarSrc = computed(() => {
+  if (userStore.avatar && !avatarLoadFailed.value) return userStore.avatar
+  if (!defaultAvatarLoadFailed.value) return DEFAULT_AVATAR_URL
+  return ''
+})
+
+const handleAvatarError = () => {
+  if (userStore.avatar && !avatarLoadFailed.value) {
+    avatarLoadFailed.value = true
+    return
+  }
+  defaultAvatarLoadFailed.value = true
+}
+
+watch(
+  () => userStore.avatar,
+  () => {
+    avatarLoadFailed.value = false
+    defaultAvatarLoadFailed.value = false
+  }
+)
+
+defineProps({
   showRole: {
     type: Boolean,
     default: false
@@ -235,12 +262,6 @@ const props = defineProps({
     type: Boolean,
     default: false
   }
-})
-
-// 用户名首字母（用于显示在头像中）
-const userInitial = computed(() => {
-  if (!userStore.username) return '?'
-  return userStore.username.charAt(0).toUpperCase()
 })
 
 // 用户角色显示文本
@@ -254,15 +275,6 @@ const userRoleText = computed(() => {
       return '普通用户'
     default:
       return '未知角色'
-  }
-})
-
-// 用户角色徽章样式类
-const userRoleClass = computed(() => {
-  return {
-    superadmin: userStore.userRole === 'superadmin',
-    admin: userStore.userRole === 'admin',
-    user: userStore.userRole === 'user'
   }
 })
 
@@ -280,6 +292,7 @@ const goToLogin = () => {
 }
 
 const openDocs = () => {
+  window.open('https://xerrors.github.io/Yuxi/', '_blank', 'noopener,noreferrer')
 }
 
 const toggleTheme = () => {
@@ -314,11 +327,11 @@ const openProfile = async () => {
 const getRoleColor = (role) => {
   switch (role) {
     case 'superadmin':
-      return 'red'
+      return 'var(--color-error-700)'
     case 'admin':
-      return 'blue'
+      return 'var(--color-primary-500)'
     case 'user':
-      return 'green'
+      return 'var(--color-success-500)'
     default:
       return 'default'
   }
@@ -415,7 +428,7 @@ const handleAvatarChange = async (info) => {
   // 手动处理文件上传
   try {
     avatarUploading.value = true
-    const result = await userStore.uploadAvatar(info.file.originFileObj || info.file)
+    await userStore.uploadAvatar(info.file.originFileObj || info.file)
     message.success('头像上传成功！')
   } catch (error) {
     console.error('头像上传失败:', error)
@@ -432,7 +445,9 @@ const handleAvatarChange = async (info) => {
   align-items: center;
   justify-content: center;
   color: var(--gray-800);
-  // margin-bottom: 16px;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Noto Sans SC', 'Roboto', 'HarmonyOS Sans SC', 'Segoe UI',
+    'Helvetica Neue', Arial, sans-serif;
 }
 
 .user-info-dropdown {
@@ -440,6 +455,7 @@ const handleAvatarChange = async (info) => {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 
   &[data-align='center'] {
     justify-content: center;
@@ -450,9 +466,25 @@ const handleAvatarChange = async (info) => {
   }
 }
 
+.user-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-info-actions {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+}
+
 .user-avatar {
-  width: 32px;
-  height: 32px;
+  @avatar-size: 32px;
+  width: @avatar-size;
+  height: @avatar-size;
+  min-width: @avatar-size;
+  flex: 0 0 @avatar-size;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -471,7 +503,9 @@ const handleAvatarChange = async (info) => {
   .avatar-image {
     width: 100%;
     height: 100%;
-    object-fit: contain;
+    display: block;
+    box-sizing: border-box;
+    object-fit: cover;
     border-radius: 50%;
     border: 2px solid var(--gray-150);
   }
@@ -548,14 +582,8 @@ const handleAvatarChange = async (info) => {
 
 .profile-modal {
   :deep(.ant-modal-header) {
-    padding: 20px 24px;
+    padding: 40px 24px;
     border-bottom: 1px solid var(--gray-150);
-
-    .ant-modal-title {
-      font-size: 18px;
-      font-weight: 600;
-      color: var(--gray-900);
-    }
   }
 
   :deep(.ant-modal-body) {
@@ -579,8 +607,11 @@ const handleAvatarChange = async (info) => {
         .large-avatar {
           width: 80px;
           height: 80px;
+          display: block;
+          box-sizing: border-box;
           border-radius: 50%;
           object-fit: cover;
+          margin: 0 auto;
           border: 3px solid var(--gray-150);
           box-shadow: 0 2px 8px var(--shadow-2);
         }
@@ -621,7 +652,7 @@ const handleAvatarChange = async (info) => {
     .info-item {
       display: flex;
       align-items: center;
-      padding: 12px 0;
+      padding: 12px;
       border-bottom: 1px solid var(--gray-50);
 
       &:last-child {
@@ -629,9 +660,9 @@ const handleAvatarChange = async (info) => {
       }
 
       .info-label {
-        width: 80px;
+        width: 120px;
         font-weight: 500;
-        color: var(--gray-500);
+        color: var(--gray-600);
         flex-shrink: 0;
       }
 
@@ -647,12 +678,6 @@ const handleAvatarChange = async (info) => {
           border-radius: 4px;
           display: inline-block;
         }
-      }
-
-      .role-tag {
-        font-weight: 500;
-        border-radius: 4px;
-        padding: 4px 12px;
       }
     }
   }

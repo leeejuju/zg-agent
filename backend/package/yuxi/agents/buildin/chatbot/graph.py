@@ -2,7 +2,7 @@ from deepagents.middleware.filesystem import FilesystemMiddleware
 from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
 from deepagents.middleware.subagents import SubAgentMiddleware
 from langchain.agents import create_agent
-from langchain.agents.middleware import ModelRetryMiddleware
+from langchain.agents.middleware import ModelRetryMiddleware, TodoListMiddleware
 
 from yuxi.agents import BaseAgent, BaseState, load_chat_model
 from yuxi.agents.backends import create_agent_composite_backend
@@ -16,7 +16,7 @@ from yuxi.agents.middlewares.skills_middleware import SkillsMiddleware
 from yuxi.services.mcp_service import get_tools_from_all_servers
 from yuxi.services.subagent_service import get_subagents_from_names
 
-from .prompt import PROMPT
+from .prompt import TODO_MID_PROMPT, build_prompt_with_context
 
 
 async def _build_middlewares(context):
@@ -47,15 +47,16 @@ async def _build_middlewares(context):
     )
     # all middlewares
     middlewares = [
-        save_attachments_to_fs,  # 附件注入提示词
         FilesystemMiddleware(backend=create_agent_composite_backend),  # 文件系统后端
+        save_attachments_to_fs,  # 附件注入提示词
         KnowledgeBaseMiddleware(),  # 知识库工具
         RuntimeConfigMiddleware(extra_tools=all_mcp_tools),  # 运行时配置应用（模型/工具/MCP/提示词）
         SkillsMiddleware(),  # Skills 中间件（提示词注入、依赖展开、动态激活）
         subagents_middleware,
         summary_middleware,
-        ModelRetryMiddleware(),  # 模型重试中间件
+        TodoListMiddleware(system_prompt=TODO_MID_PROMPT),  # 待办事项中间件
         PatchToolCallsMiddleware(),
+        ModelRetryMiddleware(),  # 模型重试中间件
     ]
 
     return middlewares
@@ -81,12 +82,10 @@ class ChatbotAgent(BaseAgent):
 
         context = context or self.context_schema()  # 获取上下文配置
 
-        system_prompt = f"{PROMPT.strip()}\n\n{context.system_prompt or ''}"
-
         # 使用 create_agent 创建智能体
         graph = create_agent(
             model=load_chat_model(fully_specified_name=context.model),
-            system_prompt=system_prompt.strip(),
+            system_prompt=build_prompt_with_context(context),
             middleware=await _build_middlewares(context),
             state_schema=BaseState,
             checkpointer=await self._get_checkpointer(),

@@ -47,7 +47,7 @@
         :showCodeRowNumber="false"
         :modelValue="parsedData.content"
         :key="message.id"
-        class="message-md"
+        class="message-md flat-md-preview"
       />
 
       <div v-else-if="parsedData.reasoning_content" class="empty-block"></div>
@@ -63,15 +63,10 @@
         <span v-else>{{ message.error_type || '未知错误' }}</span>
       </div>
 
-      <div v-if="validToolCalls && validToolCalls.length > 0" class="tool-calls-container">
-        <div
-          v-for="(toolCall, index) in validToolCalls"
-          :key="toolCall.id || index"
-          class="tool-call-container"
-        >
-          <ToolCallRenderer :tool-call="toolCall" />
-        </div>
-      </div>
+      <ToolCallsGroupComponent
+        v-if="!hideToolCalls && validToolCalls.length > 0"
+        :tool-calls="validToolCalls"
+      />
 
       <div v-if="message.isStoppedByUser" class="retry-hint">
         你停止生成了本次回答
@@ -111,7 +106,7 @@ import { computed, ref } from 'vue'
 import { CaretRightOutlined } from '@ant-design/icons-vue'
 import RefsComponent from '@/components/RefsComponent.vue'
 import { Copy, Check } from 'lucide-vue-next'
-import { ToolCallRenderer } from '@/components/ToolCallingResult'
+import ToolCallsGroupComponent from '@/components/ToolCallsGroupComponent.vue'
 import { useAgentStore } from '@/stores/agent'
 import { useInfoStore } from '@/stores/info'
 import { useThemeStore } from '@/stores/theme'
@@ -144,6 +139,10 @@ const props = defineProps({
   },
   // 是否为最新消息
   isLatestMessage: {
+    type: Boolean,
+    default: false
+  },
+  hideToolCalls: {
     type: Boolean,
     default: false
   },
@@ -250,7 +249,7 @@ const validToolCalls = computed(() => {
     // 过滤掉无效的工具调用
     return (
       toolCall &&
-      (toolCall.id || toolCall.name) &&
+      (toolCall.id || toolCall.name || toolCall.function?.name) &&
       (toolCall.args !== undefined ||
         toolCall.function?.arguments !== undefined ||
         toolCall.tool_call_result !== undefined)
@@ -309,7 +308,7 @@ const parsedData = computed(() => {
   &.sent {
     max-width: 95%;
     color: var(--gray-1000);
-    background-color: var(--gray-25);
+    background-color: var(--main-50);
     align-self: flex-end;
     border-radius: 0.5rem;
     padding: 0.5rem 1rem;
@@ -474,19 +473,6 @@ const parsedData = computed(() => {
     max-height: 200px;
     overflow-y: auto;
   }
-
-  :deep(.tool-calls-container) {
-    width: 100%;
-    margin-top: 10px;
-
-    .tool-call-container {
-      margin-bottom: 10px;
-
-      &:last-child {
-        margin-bottom: 0;
-      }
-    }
-  }
 }
 
 .retry-hint {
@@ -568,249 +554,5 @@ const parsedData = computed(() => {
 <style lang="less" scoped>
 :deep(.message-md) {
   margin: 8px 0;
-  border-radius: 14px;
-  overflow: hidden;
-}
-
-:deep(.message-md .md-editor-preview-wrapper) {
-  max-width: 100%;
-  padding: 0;
-  background-color: var(--main-1000);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  font-family:
-    -apple-system, BlinkMacSystemFont, 'Noto Sans SC', 'PingFang SC', 'Noto Sans SC',
-    'Microsoft YaHei', 'Hiragino Sans GB', 'Source Han Sans CN', 'Courier New', monospace;
-
-  #preview-only-preview {
-    font-size: 1rem;
-    line-height: 1.75;
-    color: var(--gray-1000);
-    background-color: var(--main-1000);
-    padding: 14px 16px;
-  }
-
-  #preview-only-preview,
-  #preview-only-preview p,
-  #preview-only-preview li,
-  #preview-only-preview blockquote,
-  #preview-only-preview h1,
-  #preview-only-preview h2,
-  #preview-only-preview h3,
-  #preview-only-preview h4,
-  #preview-only-preview h5,
-  #preview-only-preview h6,
-  #preview-only-preview strong,
-  #preview-only-preview td,
-  #preview-only-preview th {
-    color: var(--gray-1000);
-  }
-
-  h1,
-  h2 {
-    font-size: 1.2rem;
-  }
-
-  h3,
-  h4 {
-    font-size: 1.1rem;
-  }
-
-  h5,
-  h6 {
-    font-size: 1rem;
-  }
-
-  strong {
-    font-weight: 500;
-  }
-
-  li > p,
-  ol > p,
-  ul > p {
-    margin: 0.25rem 0;
-  }
-
-  ul li::marker,
-  ol li::marker {
-    color: var(--main-bright);
-  }
-
-  ul,
-  ol {
-    padding-left: 1.625rem;
-  }
-
-  cite {
-    font-size: 12px;
-    color: var(--gray-1000);
-    font-style: normal;
-    background-color: rgba(255, 255, 255, 0.12);
-    border-radius: 4px;
-    outline: 2px solid rgba(255, 255, 255, 0.12);
-    padding: 0rem 0.25rem;
-    margin-left: 4px;
-    cursor: pointer;
-    user-select: none;
-    position: relative;
-
-    &:hover::after {
-      content: attr(source);
-      position: absolute;
-      bottom: calc(100% + 6px);
-      left: 50%;
-      transform: translateX(-50%);
-      padding: 8px 12px;
-      background-color: #222;
-      color: #fff;
-      font-size: 13px;
-      line-height: 1.5;
-      border-radius: 6px;
-      min-width: 100px;
-      max-width: 400px;
-      width: max-content;
-      white-space: normal;
-      word-break: break-word;
-      z-index: 1000;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-      pointer-events: none;
-      text-align: center;
-    }
-
-    &:hover::before {
-      content: '';
-      position: absolute;
-      bottom: 100%;
-      left: 50%;
-      transform: translateX(-50%);
-      border: 5px solid transparent;
-      border-top-color: var(--gray-900);
-      z-index: 1000;
-    }
-  }
-
-  a {
-    color: var(--main-100);
-  }
-
-  .md-editor-code {
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 8px;
-    overflow: hidden;
-
-    .md-editor-code-head {
-      background-color: rgba(255, 255, 255, 0.08);
-      z-index: 1;
-
-      .md-editor-collapse-tips {
-        color: var(--gray-600);
-      }
-    }
-  }
-
-  code {
-    font-size: 13px;
-    font-family:
-      'Menlo', 'Monaco', 'Consolas', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei',
-      'Hiragino Sans GB', 'Source Han Sans CN', 'Courier New', monospace;
-    line-height: 1.5;
-    letter-spacing: 0.025em;
-    tab-size: 4;
-    -moz-tab-size: 4;
-    color: var(--gray-1000);
-    background-color: rgba(255, 255, 255, 0.08);
-  }
-
-  p:last-child {
-    margin-bottom: 0;
-  }
-
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    margin: 2em 0;
-    font-size: 15px;
-    display: table;
-    outline: 1px solid rgba(255, 255, 255, 0.12);
-    outline-offset: 14px;
-    border-radius: 12px;
-
-    thead tr th {
-      padding-top: 0;
-    }
-
-    thead th,
-    tbody th {
-      border: none;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.16);
-    }
-
-    tbody tr:last-child td {
-      border-bottom: 1px solid rgba(255, 255, 255, 0.16);
-      border: none;
-      padding-bottom: 0;
-    }
-  }
-
-  th,
-  td {
-    padding: 0.5rem 0rem;
-    text-align: left;
-    border: none;
-  }
-
-  td {
-    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-    color: var(--gray-1000);
-  }
-
-  th {
-    font-weight: 600;
-    color: var(--gray-1000);
-  }
-
-  tr {
-    background-color: transparent;
-  }
-
-  // tbody tr:last-child td {
-  //   border-bottom: none;
-  // }
-}
-
-:deep(.chat-box.font-smaller #preview-only-preview) {
-  font-size: 14px;
-
-  h1,
-  h2 {
-    font-size: 1.1rem;
-  }
-
-  h3,
-  h4 {
-    font-size: 1rem;
-  }
-}
-
-:deep(.chat-box.font-larger #preview-only-preview) {
-  font-size: 16px;
-
-  h1,
-  h2 {
-    font-size: 1.3rem;
-  }
-
-  h3,
-  h4 {
-    font-size: 1.2rem;
-  }
-
-  h5,
-  h6 {
-    font-size: 1.1rem;
-  }
-
-  code {
-    font-size: 14px;
-  }
 }
 </style>

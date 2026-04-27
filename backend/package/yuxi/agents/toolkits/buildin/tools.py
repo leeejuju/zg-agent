@@ -15,6 +15,7 @@ from yuxi import config, graph_base
 from yuxi.agents.toolkits.registry import ToolExtraMetadata, _all_tool_instances, _extra_registry, tool
 from yuxi.storage.minio import aupload_file_to_minio
 from yuxi.utils import logger
+from yuxi.utils.paths import VIRTUAL_PATH_OUTPUTS
 from yuxi.utils.question_utils import normalize_questions
 
 # Lazy initialization for TavilySearch (only when API key is available)
@@ -66,9 +67,7 @@ if config.enable_web_search:
 class PresentArtifactsInput(BaseModel):
     """Expose artifact files to the frontend after the agent finishes."""
 
-    filepaths: list[str] = Field(
-        description="需要展示给用户的文件绝对路径列表，只允许位于 /home/gem/user-data/outputs/ 下"
-    )
+    filepaths: list[str] = Field(description=f"需要展示给用户的文件绝对路径列表，只允许位于 {VIRTUAL_PATH_OUTPUTS} 下")
 
 
 def _normalize_presented_artifact_path(filepath: str, runtime: ToolRuntime) -> str:
@@ -84,8 +83,11 @@ def _normalize_presented_artifact_path(filepath: str, runtime: ToolRuntime) -> s
     thread_id = getattr(runtime_context, "thread_id", None)
     if not thread_id:
         raise ValueError("当前运行时缺少 thread_id")
+    user_id = getattr(runtime_context, "user_id", None)
+    if not user_id:
+        raise ValueError("当前运行时缺少 user_id")
 
-    ensure_thread_dirs(thread_id)
+    ensure_thread_dirs(thread_id, str(user_id))
     outputs_dir = sandbox_outputs_dir(thread_id).resolve()
     normalized_input = str(filepath or "").strip()
     if not normalized_input:
@@ -94,7 +96,7 @@ def _normalize_presented_artifact_path(filepath: str, runtime: ToolRuntime) -> s
     stripped = normalized_input.lstrip("/")
     virtual_prefix = VIRTUAL_PATH_PREFIX.lstrip("/")
     if stripped == virtual_prefix or stripped.startswith(f"{virtual_prefix}/"):
-        actual_path = resolve_virtual_path(thread_id, normalized_input)
+        actual_path = resolve_virtual_path(thread_id, normalized_input, user_id=str(user_id))
     else:
         actual_path = Path(normalized_input).expanduser().resolve()
 
@@ -130,16 +132,16 @@ def calculator(a: float, b: float, operation: str) -> float:
         raise
 
 
-PRESENT_ARTIFACTS_DESCRIPTION = """
+PRESENT_ARTIFACTS_DESCRIPTION = f"""
 将已经生成好的结果文件展示给用户。
 
 使用场景：
-1. 你已经在 `/home/gem/user-data/outputs/` 下写好了最终结果文件
+1. 你已经在 `{VIRTUAL_PATH_OUTPUTS}` 下写好了最终结果文件
 2. 你希望前端在对话结束后显示这些结果文件卡片
 3. 这些文件需要支持下载或预览
 
 注意事项：
-1. 只能传入 `/home/gem/user-data/outputs/` 下的文件
+1. 只能传入 `{VIRTUAL_PATH_OUTPUTS}` 下的文件
 2. 不要传入中间过程文件，只有真正需要给用户看的结果文件才调用
 3. 可以一次传多个文件
 """

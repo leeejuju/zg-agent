@@ -1,17 +1,20 @@
 from deepagents.backends import CompositeBackend, StateBackend
 
 from .composite import create_agent_composite_backend
-from .knowledge_base_backend import KBS_PATH, KnowledgeBaseReadonlyBackend, resolve_visible_knowledge_bases_for_context
+from .knowledge_base_backend import (
+    KBS_PATH,
+    KnowledgeBaseReadonlyBackend,
+    build_knowledge_base_filepath_map,
+    resolve_file_relative_virtual_path,
+    resolve_visible_knowledge_bases_for_context,
+)
 from .sandbox import (
     IDLE_CHECK_INTERVAL,
     LARGE_TOOL_RESULTS_DIR,
-    OUTPUTS_DIR,
     SKILLS_PATH,
     THREADS_DIR,
-    UPLOADS_DIR,
     USER_DATA_PATH,
     VIRTUAL_PATH_PREFIX,
-    WORKSPACE_DIR,
     LocalContainerBackend,
     ProvisionerSandboxBackend,
     RemoteSandboxBackend,
@@ -36,6 +39,8 @@ __all__ = [
     "CompositeBackend",
     "KBS_PATH",
     "KnowledgeBaseReadonlyBackend",
+    "build_knowledge_base_filepath_map",
+    "resolve_file_relative_virtual_path",
     "StateBackend",
     "SelectedSkillsReadonlyBackend",
     "create_agent_composite_backend",
@@ -61,9 +66,6 @@ __all__ = [
     "VIRTUAL_PATH_PREFIX",
     "USER_DATA_PATH",
     "SKILLS_PATH",
-    "WORKSPACE_DIR",
-    "OUTPUTS_DIR",
-    "UPLOADS_DIR",
     "LARGE_TOOL_RESULTS_DIR",
     "THREADS_DIR",
     "IDLE_CHECK_INTERVAL",

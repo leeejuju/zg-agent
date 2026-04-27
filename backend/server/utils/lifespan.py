@@ -1,10 +1,12 @@
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from yuxi.services.task_service import tasker
-from yuxi.services.mcp_service import init_mcp_servers
+from yuxi.services.mcp_service import ensure_builtin_mcp_servers_in_db
+from yuxi.services.model_provider_service import ensure_builtin_model_providers_in_db
 from yuxi.services.subagent_service import init_builtin_subagents
 from yuxi.services.run_queue_service import close_queue_clients, get_redis_client
 from yuxi.storage.postgres.manager import pg_manager
@@ -26,11 +28,29 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"Failed to initialize database during startup: {e}")
 
-    # 初始化 MCP 服务器配置
+    # 确保内置 MCP 服务器定义存在于数据库
     try:
-        await init_mcp_servers()
+        await ensure_builtin_mcp_servers_in_db()
     except Exception as e:
-        logger.error(f"Failed to initialize MCP servers during startup: {e}")
+        logger.error(f"Failed to ensure builtin MCP servers during startup: {e}")
+
+    # 初始化内置模型供应商配置
+    try:
+        async with pg_manager.get_async_session_context() as session:
+            await ensure_builtin_model_providers_in_db(session)
+    except Exception as e:
+        logger.error(f"Failed to ensure builtin model providers during startup: {e}")
+
+    # 初始化模型缓存（v2 模型选择使用）
+    try:
+        from yuxi.services.model_cache import model_cache
+        from yuxi.services.model_provider_service import get_all_model_providers
+
+        async with pg_manager.get_async_session_context() as session:
+            providers = await get_all_model_providers(session)
+            model_cache.rebuild(providers)
+    except Exception as e:
+        logger.error(f"Failed to initialize model cache during startup: {e}")
 
     # 初始化内置 SubAgent
     try:
@@ -40,7 +60,6 @@ async def lifespan(app: FastAPI):
         raise
 
     # 初始化知识库管理器
-    import os
     if os.environ.get("LITE_MODE", "").lower() in ("true", "1"):
         logger.info("LITE_MODE enabled, skipping knowledge base initialization")
     else:
